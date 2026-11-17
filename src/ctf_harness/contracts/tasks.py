@@ -1,0 +1,92 @@
+"""Task ledger records and restricted model proposals."""
+
+from typing import Annotated, Literal
+
+from pydantic import Field, JsonValue
+
+from ctf_harness.contracts.base import Counter, Identifier, Record, Sha256
+from ctf_harness.contracts.enums import Assessment, Phase, TaskStatus, VulnerabilityClass, Worker
+
+
+class TaskProposal(Record):
+    worker: Worker
+    vulnerability_class: VulnerabilityClass
+    template_id: Identifier
+    template_revision: Identifier
+    inputs: dict[str, JsonValue]
+    evidence_dependencies: tuple[Identifier, ...]
+    retry_of: Identifier | None = None
+    retry_reason: Identifier | None = None
+
+
+class PlanTask(Record):
+    kind: Literal["task"]
+    phase: Phase
+    transition_reason: Identifier
+    objective: Identifier
+    task: TaskProposal
+
+
+class TaskExhausted(Record):
+    kind: Literal["task_exhausted"]
+    reason: Identifier
+
+
+PlannerDecision = Annotated[PlanTask | TaskExhausted, Field(discriminator="kind")]
+
+
+class HTTPRequest(Record):
+    kind: Literal["http"]
+    method: Literal["GET", "POST"]
+    url: Identifier
+    headers: dict[str, str]
+    body: str | None = None
+
+
+class BrowserStep(Record):
+    operation: Literal["navigate", "fill", "click", "capture_text"]
+    selector: Identifier | None = None
+    value: str | None = None
+
+
+class BrowserAction(Record):
+    kind: Literal["browser"]
+    steps: Annotated[tuple[BrowserStep, ...], Field(min_length=1)]
+
+
+ToolSpecification = Annotated[HTTPRequest | BrowserAction, Field(discriminator="kind")]
+
+
+class WorkerPreparation(Record):
+    task_id: Identifier
+    tool: ToolSpecification
+
+
+class ToolResult(Record):
+    task_id: Identifier
+    invocation_id: Identifier
+    evidence_ids: tuple[Identifier, ...]
+    error_code: Identifier | None = None
+
+
+class WorkerResult(Record):
+    task_id: Identifier
+    assessment: Assessment
+    evidence_ids: tuple[Identifier, ...]
+    explanation: Identifier
+
+
+class TaskRecord(Record):
+    task_id: Identifier
+    creation_iteration: Counter
+    phase: Phase
+    objective: Identifier
+    proposal: TaskProposal
+    context_fingerprint: Sha256
+    action_fingerprint: Sha256
+    status: TaskStatus = TaskStatus.PLANNED
+    tool_specification: ToolSpecification | None = None
+    tool_result: ToolResult | None = None
+    assessment: WorkerResult | None = None
+    error_code: Identifier | None = None
+    interruption_reason: Identifier | None = None

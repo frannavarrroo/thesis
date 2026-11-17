@@ -1,0 +1,29 @@
+{
+  "schema_version": "1",
+  "lab_id": "synthetic-example",
+  "revision": "1",
+  "target_origin": "http://example.invalid:8080",
+  "network_id": "unconfigured",
+  "ssrf": {
+    "available": false,
+    "allowed_destinations": [],
+    "enforcement_procedure_id": null
+  },
+  "action_templates": [],
+  "observables": [],
+  "validation_procedures": [],
+  "procedures": [
+    {
+      "procedure_id": "example-reset",
+      "revision": "1",
+      "description": "Documentation placeholder only; no executable reset is registered."
+    },
+    {
+      "procedure_id": "example-initial-state",
+      "revision": "1",
+      "description": "Documentation placeholder only; no initial-state verification is implemented."
+    }
+  ],
+  "reset_procedure_id": "example-reset",
+  "initial_state_procedure_id": "example-initial-state"
+}

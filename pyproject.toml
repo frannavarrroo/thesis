@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ctf-harness"
+version = "0.1.0"
+description = "A research harness for autonomous agents in isolated CTF laboratories"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "langchain>=1,<2",
+  "langgraph>=1,<2",
+  "playwright>=1.48,<2",
+  "pydantic>=2.10,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+  "build>=1,<2",
+  "editables>=0.5,<1",
+  "hatchling>=1.27,<2",
+  "mypy>=1.14,<2",
+  "pip-tools>=7.4,<8",
+  "pytest>=8,<10",
+  "pytest-socket>=0.7,<1",
+  "ruff>=0.9,<1",
+]
+
+[project.scripts]
+ctf-harness = "ctf_harness.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ctf_harness"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src", "/tests", "/config/*.example.toml", "/manifests", "/catalogues",
+  "/prompts", "/docs", "/scripts", "/requirements", "/requirements-*.md",
+  "/.python-version", "/.gitignore", "/README.md", "/pyproject.toml",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src/ctf_harness", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-config --strict-markers --disable-socket --allow-unix-socket"
+
+[tool.pip-tools.compile]
+generate-hashes = true
+allow-unsafe = true
+strip-extras = true

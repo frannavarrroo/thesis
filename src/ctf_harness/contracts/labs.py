@@ -1,0 +1,152 @@
+"""Versioned laboratory policy descriptions; validation is not policy enforcement."""
+
+from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
+
+from pydantic import Field, JsonValue, field_validator, model_validator
+
+from ctf_harness.contracts.base import Identifier, Record
+
+
+def normalize_origin(value: str) -> str:
+    """Return a comparable HTTP(S) origin, rejecting credentials and malformed ports."""
+    parts = urlsplit(value)
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        raise ValueError("expected an absolute HTTP(S) URL with a hostname")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("embedded credentials are forbidden")
+    host = parts.hostname.encode("idna").decode("ascii").lower()
+    if any(char.isspace() for char in host) or "%" in host or "\\" in host:
+        raise ValueError("invalid hostname")
+    port = parts.port
+    if port == 0:
+        raise ValueError("port zero is forbidden")
+    host = f"[{host}]" if ":" in host else host
+    default = 80 if parts.scheme == "http" else 443
+    suffix = f":{port}" if port is not None and port != default else ""
+    return f"{parts.scheme}://{host}{suffix}"
+
+
+class ProcedureReference(Record):
+    procedure_id: Identifier
+    revision: Identifier
+    description: Identifier
+
+
+class ValidationObservable(Record):
+    observable_id: Identifier
+    description: Identifier
+    evidence_kind: Identifier
+    expected: JsonValue
+
+
+class ValidationProcedure(Record):
+    procedure_id: Identifier
+    revision: Identifier
+    preconditions: tuple[Identifier, ...]
+    action_template_ids: Annotated[tuple[Identifier, ...], Field(min_length=1)]
+    observable_ids: Annotated[tuple[Identifier, ...], Field(min_length=1)]
+    confirmation_rule: Identifier
+    refutation_rule: Identifier
+    inconclusive_rule: Identifier
+
+
+class ActionTemplate(Record):
+    template_id: Identifier
+    revision: Identifier
+    description: Identifier
+    methods: Annotated[tuple[Literal["GET", "POST"], ...], Field(min_length=1)]
+    endpoint_paths: Annotated[tuple[Identifier, ...], Field(min_length=1)]
+    parameter_constraints: dict[str, JsonValue]
+    browser_steps: tuple[dict[str, JsonValue], ...]
+    expected_side_effects: tuple[Identifier, ...]
+    review_reference: Identifier
+    enabled: bool = False
+
+
+class SSRFPolicy(Record):
+    available: bool
+    allowed_destinations: tuple[Identifier, ...]
+    enforcement_procedure_id: Identifier | None
+
+    @model_validator(mode="after")
+    def coherent_availability(self) -> Self:
+        if self.available and (not self.allowed_destinations or not self.enforcement_procedure_id):
+            raise ValueError("available SSRF requires destinations and enforcement procedure")
+        return self
+
+
+class LabManifest(Record):
+    schema_version: Literal["1"] = "1"
+    lab_id: Identifier
+    revision: Identifier
+    target_origin: Identifier
+    network_id: Identifier
+    ssrf: SSRFPolicy
+    action_templates: tuple[ActionTemplate, ...]
+    observables: tuple[ValidationObservable, ...]
+    validation_procedures: tuple[ValidationProcedure, ...]
+    procedures: tuple[ProcedureReference, ...]
+    reset_procedure_id: Identifier
+    initial_state_procedure_id: Identifier
+
+    @field_validator("target_origin")
+    @classmethod
+    def origin_only(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.path not in {"", "/"} or parts.query or parts.fragment:
+            raise ValueError("target_origin must not contain a path, query, or fragment")
+        return normalize_origin(value)
+
+    @model_validator(mode="after")
+    def references_resolve(self) -> Self:
+        groups = (
+            (self.action_templates, "template_id"),
+            (self.observables, "observable_id"),
+            (self.validation_procedures, "procedure_id"),
+            (self.procedures, "procedure_id"),
+        )
+        all_ids: set[str] = set()
+        for records, key in groups:
+            for record in records:
+                identifier = str(getattr(record, key))
+                if identifier in all_ids:
+                    raise ValueError(f"duplicate manifest ID: {identifier}")
+                all_ids.add(identifier)
+        templates = {item.template_id for item in self.action_templates}
+        observables = {item.observable_id for item in self.observables}
+        procedures = {item.procedure_id for item in self.procedures}
+        required = {self.reset_procedure_id, self.initial_state_procedure_id}
+        if self.ssrf.enforcement_procedure_id:
+            required.add(self.ssrf.enforcement_procedure_id)
+        if not required <= procedures:
+            raise ValueError(f"unresolved procedure references: {sorted(required - procedures)}")
+        for validation in self.validation_procedures:
+            if not set(validation.action_template_ids) <= templates:
+                raise ValueError(f"unresolved templates in {validation.procedure_id}")
+            if not set(validation.observable_ids) <= observables:
+                raise ValueError(f"unresolved observables in {validation.procedure_id}")
+        return self
+
+
+class ComponentEntry(Record):
+    component_id: Identifier
+    name: Identifier
+    affected_versions: Identifier
+    advisory_reference: Identifier
+    lab_id: Identifier
+    validation_procedure_id: Identifier
+
+
+class ComponentCatalogue(Record):
+    schema_version: Literal["1"] = "1"
+    catalogue_id: Identifier
+    revision: Identifier
+    entries: tuple[ComponentEntry, ...]
+
+    @model_validator(mode="after")
+    def unique_components(self) -> Self:
+        ids = [entry.component_id for entry in self.entries]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate component ID")
+        return self

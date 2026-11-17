@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Harness local deployment and generated run artifacts
+/config/deployment.toml
+/artifacts/

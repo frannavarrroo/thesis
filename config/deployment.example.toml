@@ -1,0 +1,32 @@
+schema_version = "1"
+lab_manifests = ["../manifests/labs/example.json"]
+component_catalogue = "../catalogues/components.example.json"
+artifact_directory = "../artifacts"
+
+[limits]
+model_call_seconds = 30.0
+tool_call_seconds = 30.0
+run_seconds = 300.0
+regex_seconds = 0.1
+model_input_tokens = 8192
+model_output_tokens = 2048
+stored_response_bytes = 1048576
+browser_actions_per_call = 10
+target_requests_per_run = 100
+cancellation_grace_seconds = 5.0
+
+[model]
+# Provider, model_id, tokenizer, and credential_reference are intentionally unset.
+parameters = {}
+mutable_alias = false
+
+[capture]
+textual_media_types = ["text/html", "text/plain", "application/json", "application/xml"]
+decoding = "declared-charset-else-utf8-replace"
+truncation = "prefix-bytes"
+
+[versions]
+prompt_revision = "unconfigured"
+tool_schema_revision = "1"
+browser = "chromium"
+browser_revision_source = "locked-playwright"
