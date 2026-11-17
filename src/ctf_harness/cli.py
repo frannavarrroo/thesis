@@ -1,24 +1,45 @@
-"""Local inspection command; no run engine is exposed in this milestone."""
+"""Noninteractive run interface and local configuration inspection."""
 
 import argparse
+import asyncio
 import sys
 import tomllib
 from collections.abc import Sequence
+from uuid import uuid4
 
 from pydantic import ValidationError
 
 from ctf_harness import __version__
 from ctf_harness.config import configuration_path, inspect_configuration
+from ctf_harness.contracts.enums import TerminationReason
+from ctf_harness.contracts.run import RunInputs, initial_state
+from ctf_harness.runtime import MockRunExecutor, RunExecutor
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="CTF harness offline configuration tooling")
+def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = None) -> int:
+    parser = argparse.ArgumentParser(description="CTF harness", allow_abbrev=False)
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check-config", help="validate local schemas/references; never probe a lab")
-    parser.parse_args(argv)
+    run = commands.add_parser(
+        "run", help="start a noninteractive run (mock runtime)", allow_abbrev=False
+    )
+    run.add_argument("--target-url", required=True)
+    run.add_argument("--max-iterations", required=True, type=int)
+    run.add_argument("--flag-regex", required=True)
+    args = parser.parse_args(argv)
     try:
+        inputs = (
+            RunInputs(
+                target_url=args.target_url,
+                max_iterations=args.max_iterations,
+                flag_regex=args.flag_regex,
+            )
+            if args.command == "run"
+            else None
+        )
         result = inspect_configuration(configuration_path())
+        state = initial_state(uuid4().hex, inputs, result) if inputs is not None else None
     except (OSError, ValueError, ValidationError, tomllib.TOMLDecodeError) as error:
         # Pydantic input dumps can contain credential values; never echo rejected inputs.
         if isinstance(error, ValidationError):
@@ -29,6 +50,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             message = str(error)
         print(f"Configuration error: {message}", file=sys.stderr)
         return 2
+    if state is not None:
+        try:
+            outcome = asyncio.run(
+                (executor if executor is not None else MockRunExecutor()).execute(state)
+            )
+        except Exception:
+            # Adapter exceptions can contain secrets. Never echo their text.
+            print("Execution error: executor_failed", file=sys.stderr)
+            return 1
+        print(outcome.model_dump_json(indent=2))
+        return (
+            1
+            if outcome.termination_reason
+            in {
+                TerminationReason.FATAL_ERROR,
+                TerminationReason.INVALID_OUTPUT,
+                TerminationReason.POLICY_VIOLATION,
+            }
+            else 0
+        )
     print(result.model_dump_json(indent=2))
     return 0
 

@@ -6,6 +6,10 @@ from pathlib import Path
 import pytest
 
 from ctf_harness.cli import main
+from ctf_harness.config import inspect_configuration
+from ctf_harness.contracts.enums import TerminationReason
+from ctf_harness.contracts.run import RunState
+from ctf_harness.runtime import RunOutcome
 
 
 def test_checker_outputs_inspection(
@@ -38,7 +42,7 @@ def test_metadata_commands(argument: str) -> None:
     assert exit_info.value.code == 0
 
 
-def test_no_run_command() -> None:
+def test_run_requires_inputs() -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["run"])
     assert exit_info.value.code == 2
@@ -70,3 +74,168 @@ for module in pkgutil.walk_packages(ctf_harness.__path__, ctf_harness.__name__ +
 assert "selenium" not in __import__("sys").modules
 """
     subprocess.run([sys.executable, "-c", script], check=True, capture_output=True, text=True)
+
+
+class RecordingExecutor:
+    def __init__(self, *, fail: bool = False) -> None:
+        self.states: list[RunState] = []
+        self.fail = fail
+
+    async def execute(self, state: RunState) -> RunOutcome:
+        self.states.append(state)
+        if self.fail:
+            raise RuntimeError("PRIVATE")
+        return RunOutcome(
+            run_id=state.run_id,
+            inputs=state.config.inputs,
+            lab_id=state.config.lab_id,
+            termination_reason=TerminationReason.TASK_EXHAUSTED,
+            iterations_used=0,
+            requests_started=0,
+            execution_mode="mock",
+        )
+
+
+def run_arguments(target: str = "http://example.invalid:8080") -> list[str]:
+    return [
+        "run",
+        "--target-url",
+        target,
+        "--max-iterations",
+        "10",
+        "--flag-regex",
+        r"FLAG\{[^}]+\}",
+    ]
+
+
+def test_run_registered_labs_without_input(
+    deployment_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
+
+    def forbidden_input(*args: object, **kwargs: object) -> str:
+        raise AssertionError("interactive input")
+
+    monkeypatch.setattr("builtins.input", forbidden_input)
+    executor = RecordingExecutor()
+    for lab in inspect_configuration(deployment_file).labs:
+        target = lab.target_origin + "/path?q=a%26b"
+        assert main(run_arguments(target), executor=executor) == 0
+        outcome = json.loads(capsys.readouterr().out)
+        state = executor.states[-1]
+        assert state.config.inputs.target_url == target
+        assert state.config.inputs.max_iterations == 10
+        assert state.config.inputs.flag_regex == r"FLAG\{[^}]+\}"
+        assert state.config.lab_id == lab.lab_id
+        assert state.iterations_used == state.requests_started == 0
+        assert state.status.value == "running"
+        assert outcome["run_id"] == state.run_id
+        assert outcome["status"] == "finished"
+        assert outcome["termination_reason"] == "task_exhausted"
+    assert len(executor.states) == len(inspect_configuration(deployment_file).labs)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["run"],
+        run_arguments() + ["extra"],
+        run_arguments() + ["--unknown", "x"],
+        [
+            "run",
+            "--target",
+            "http://example.invalid:8080",
+            "--max-iterations",
+            "10",
+            "--flag-regex",
+            "FLAG",
+        ],
+        [
+            "run",
+            "--target-url",
+            "http://example.invalid:8080",
+            "--max-iterations",
+            "true",
+            "--flag-regex",
+            "FLAG",
+        ],
+    ],
+)
+def test_run_rejects_invalid_arguments(arguments: list[str]) -> None:
+    executor = RecordingExecutor()
+    with pytest.raises(SystemExit) as error:
+        main(arguments, executor=executor)
+    assert error.value.code == 2
+    assert executor.states == []
+
+
+@pytest.mark.parametrize(
+    ("flag", "value"),
+    [
+        ("--target-url", "ftp://example.invalid"),
+        ("--target-url", "http://unregistered.invalid"),
+        ("--max-iterations", "0"),
+        ("--max-iterations", "-1"),
+        ("--flag-regex", ""),
+    ],
+)
+def test_run_validation_precedes_executor(
+    flag: str,
+    value: str,
+    deployment_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
+    arguments = run_arguments()
+    arguments[arguments.index(flag) + 1] = value
+    executor = RecordingExecutor()
+    assert main(arguments, executor=executor) == 2
+    assert executor.states == []
+    assert "Configuration error" in capsys.readouterr().err
+
+
+def test_run_invalid_configuration_precedes_executor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(tmp_path / "missing.toml"))
+    executor = RecordingExecutor()
+    assert main(run_arguments(), executor=executor) == 2
+    assert executor.states == []
+    assert "Configuration error" in capsys.readouterr().err
+
+
+def test_executor_failure_is_sanitized(
+    deployment_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
+    executor = RecordingExecutor(fail=True)
+    assert main(run_arguments(), executor=executor) == 1
+    captured = capsys.readouterr()
+    assert "executor_failed" in captured.err
+    assert "PRIVATE" not in captured.err + captured.out
+    assert len(executor.states) == 1
+
+
+def test_installed_mock_run_with_closed_stdin(
+    deployment_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
+    command = Path(sys.executable).parent / "ctf-harness"
+    result = subprocess.run(
+        [str(command), *run_arguments()],
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stderr == ""
+    outcome = json.loads(result.stdout)
+    assert outcome["execution_mode"] == "mock"
+    assert outcome["status"] == "finished"
+    assert outcome["termination_reason"] == "fatal_error"
+    assert outcome["diagnostic_code"] == "runtime_not_implemented"
+    assert outcome["iterations_used"] == outcome["requests_started"] == 0

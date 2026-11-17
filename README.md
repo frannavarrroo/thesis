@@ -6,7 +6,8 @@ CTF laboratories. The specification is [requirements-revised.md](requirements-re
 The initial milestone includes typed contracts, local configuration inspection, an
 offline scripted model, and development checks. Graph execution, live model/tool
 adapters, policy enforcement, evidence storage, flag matching, and reporting are
-not implemented. There is no `run` command yet.
+not implemented. A noninteractive `run` interface is available with an explicit mock
+runtime that reports execution as unavailable.
 
 ## Development setup
 
@@ -63,6 +64,35 @@ committed files. The checker rejects common credential parameter names; this is 
 a universal secret detector. Inspection output includes configuration, so treat it
 accordingly.
 
+## Run interface (mock runtime)
+
+After installing deployment configuration, supply exactly these three run inputs:
+
+```sh
+CTF_HARNESS_CONFIG=config/deployment.example.toml .venv/bin/ctf-harness run \
+  --target-url http://example.invalid:8080 \
+  --max-iterations 10 \
+  --flag-regex 'FLAG\{[^}]+\}'
+```
+
+The command never prompts. Deployment settings use the same path rules as
+`check-config`; they are not additional run arguments. Unknown arguments and
+abbreviated run flags are rejected. Inputs pass through existing URL, integer,
+and registered-origin validation. Bounded regex preflight remains deferred (IN-02).
+
+The current executor makes no model or target calls. It emits a versioned JSON
+terminal outcome labeled `execution_mode: "mock"`, with `status: "finished"`,
+`termination_reason: "fatal_error"`, `diagnostic_code: "runtime_not_implemented"`,
+and zero iteration/request counters. This outcome is not the future RP-01/RP-02
+report and is not evidence of a lab solve. No artifact directory is created.
+
+Exit codes are `2` for argument/input/configuration errors, `1` for unavailable
+execution, executor failures, or fatal/invalid/policy outcomes, and `0` for normal
+completion from an injected executor. Executor exceptions produce a sanitized
+local diagnostic. Library callers can inject a `RunExecutor` with
+`main(arguments, executor=executor)`; the CLI uses `MockRunExecutor` by default.
+Live-model and registered-lab acceptance remain pending.
+
 ## Dependencies and optional browser installation
 
 `pyproject.toml` declares compatible dependency ranges; the committed locks select
@@ -93,7 +123,7 @@ step. No browser executable or browser download is included in package installat
 
 See [architecture](docs/architecture.md) for module ownership and future data flow,
 and the [verification matrix](docs/verification-matrix.md) for implementation status.
-The future run interface takes `target_url`, `max_iterations`, and `flag_regex`;
+The run interface takes `target_url`, `max_iterations`, and `flag_regex`;
 deployment settings are prepared separately.
 
 Existing files under `vulnerability_labs/`, including the Selenium-based `solve.py`,

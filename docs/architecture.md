@@ -1,7 +1,8 @@
 # Architecture and ownership
 
-This scaffold implements data contracts and structural configuration inspection.
-It deliberately provides no executable agent graph, live adapter, or target tool.
+This scaffold implements data contracts, structural configuration inspection, and a
+noninteractive run interface backed by an explicit mock executor. It provides no
+executable agent graph, live adapter, or target tool.
 
 ## Current modules
 
@@ -11,7 +12,8 @@ It deliberately provides no executable agent graph, live adapter, or target tool
 | `config` | Read deployment TOML and referenced JSON; validate schemas/references and hash bytes. |
 | `ports` | Async model/tool protocols; evidence-store and deterministic-validation protocols. |
 | `testing` | Scripted model double with ordered responses and call recording. |
-| `cli` | Local metadata and configuration inspection commands. |
+| `cli` | Local metadata, configuration inspection, and three-input noninteractive run command. |
+| `runtime` | Injectable async `RunExecutor`, minimal terminal `RunOutcome`, and explicit unavailable-runtime mock. |
 
 Pydantic records reject unknown fields and freeze attributes. Collections use tuples
 where practical, but JSON input dictionaries remain mutable: these are not a sandbox
@@ -33,7 +35,16 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 | Prompts | Construct bounded contexts from trusted policy and labeled untrusted data. |
 | Reporting | Render committed state locally into JSON and Markdown, outside iteration budget. |
 
-These modules will be created when implemented, rather than filled with no-op methods.
+These runtime modules remain deferred. The interface placeholder `MockRunExecutor`
+returns a terminal `fatal_error` with `runtime_not_implemented`, explicit mock mode,
+and zero model/target calls. It does not simulate a controller or successful solve.
+The CLI validates existing input/configuration contracts and initializes registered
+run state before invoking an executor once. No interactive input or retry occurs.
+Executor exceptions return a sanitized local diagnostic and a non-success exit code.
+The versioned `RunOutcome` is a minimal interface result, separate from future
+RP-01/RP-02 reporting; its status is always `finished`. It records run/input/lab
+identity, termination reason, counters, execution mode, and a nullable diagnostic.
+No serialized state transition enforcement or regex preflight is implied.
 No provider SDK adapter has been selected. The `ModelPort` accepts a typed request
 and returns text plus usage; parsing/validating that text remains the controller's
 responsibility. The scripted double does not simulate a complete agent or enforce

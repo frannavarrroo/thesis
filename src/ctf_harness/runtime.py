@@ -1,0 +1,46 @@
+"""Run boundary and explicit placeholder; no model or target execution yet."""
+
+from typing import Literal, Protocol
+
+from ctf_harness.contracts.base import Counter, Identifier, Record
+from ctf_harness.contracts.enums import TerminationReason
+from ctf_harness.contracts.run import RunInputs, RunState
+
+
+class RunOutcome(Record):
+    """Minimal terminal interface result, not an RP-01/RP-02 report."""
+
+    schema_version: Literal["1"] = "1"
+    run_id: Identifier
+    inputs: RunInputs
+    lab_id: Identifier
+    status: Literal["finished"] = "finished"
+    termination_reason: TerminationReason
+    iterations_used: Counter
+    requests_started: Counter
+    execution_mode: Literal["mock", "live"]
+    diagnostic_code: Identifier | None = None
+
+
+class RunExecutor(Protocol):
+    async def execute(self, state: RunState) -> RunOutcome: ...
+
+
+def failure_outcome(state: RunState, diagnostic_code: str) -> RunOutcome:
+    return RunOutcome(
+        run_id=state.run_id,
+        inputs=state.config.inputs,
+        lab_id=state.config.lab_id,
+        termination_reason=TerminationReason.FATAL_ERROR,
+        iterations_used=state.iterations_used,
+        requests_started=state.requests_started,
+        execution_mode="mock",
+        diagnostic_code=diagnostic_code,
+    )
+
+
+class MockRunExecutor:
+    """Fail explicitly rather than inventing evidence or a successful run."""
+
+    async def execute(self, state: RunState) -> RunOutcome:
+        return failure_outcome(state, "runtime_not_implemented")
