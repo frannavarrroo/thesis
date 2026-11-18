@@ -1,0 +1,524 @@
+"""AR-01 execution acceptance with scripted offline adapters."""
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import JsonValue
+
+from ctf_harness.cli import main
+from ctf_harness.config import inspect_configuration
+from ctf_harness.contracts.enums import Phase, RunStatus, TaskStatus, TerminationReason, Worker
+from ctf_harness.contracts.run import RunInputs, RunState, initial_state
+from ctf_harness.contracts.tasks import PlanTask, TaskProposal, ToolResult
+from ctf_harness.graph import GraphRunExecutor
+from ctf_harness.ports import ModelRequest, ModelResponse, ToolExecution
+from ctf_harness.testing.scripted_model import ScriptedModel
+from ctf_harness.testing.scripted_tool import ScriptedTool
+
+
+def fresh(deployment_file: Path, maximum: int = 30) -> RunState:
+    return initial_state(
+        "run-1",
+        RunInputs(
+            target_url="http://example.invalid:8080", max_iterations=maximum, flag_regex="FLAG"
+        ),
+        inspect_configuration(deployment_file),
+    )
+
+
+def proposal(worker: Worker = Worker.HTTP, phase: Phase = Phase.RECONNAISSANCE) -> PlanTask:
+    return PlanTask(
+        kind="task",
+        phase=phase,
+        transition_reason="synthetic phase choice",
+        objective="synthetic experiment",
+        task=TaskProposal(
+            worker=worker,
+            vulnerability_class="reconnaissance",
+            template_id="synthetic",
+            template_revision="1",
+            inputs={"path": "/"},
+            evidence_dependencies=(),
+        ),
+    )
+
+
+def response(content: str) -> ModelResponse:
+    return ModelResponse(content=content, model_id="scripted-v1", usage={})
+
+
+def exhausted() -> ModelResponse:
+    return response('{"kind":"task_exhausted","reason":"script complete"}')
+
+
+def preparation(index: int, worker: Worker = Worker.HTTP) -> ModelResponse:
+    tool: dict[str, JsonValue] = (
+        {"kind": "http", "method": "GET", "url": "http://example.invalid:8080", "headers": {}}
+        if worker == Worker.HTTP
+        else {"kind": "browser", "steps": [{"operation": "capture_text"}]}
+    )
+    return response(json.dumps({"task_id": f"task-{index}", "tool": tool}))
+
+
+def interpretation(index: int) -> ModelResponse:
+    return response(
+        json.dumps(
+            {
+                "task_id": f"task-{index}",
+                "assessment": "inconclusive",
+                "evidence_ids": [],
+                "explanation": "offline only",
+            }
+        )
+    )
+
+
+def result(index: int) -> ToolResult:
+    return ToolResult(
+        task_id=f"task-{index}", invocation_id=f"invocation-{4 * index - 1}", evidence_ids=()
+    )
+
+
+def executor_for(
+    plans: list[ModelResponse],
+    http: list[ModelResponse] | None = None,
+    browser: list[ModelResponse] | None = None,
+    tools: list[ToolResult] | None = None,
+) -> tuple[GraphRunExecutor, ScriptedModel, ScriptedModel, ScriptedModel, ScriptedTool]:
+    planner = ScriptedModel(plans)
+    http_worker, browser_worker = ScriptedModel(http or []), ScriptedModel(browser or [])
+    tool = ScriptedTool(tools or [])
+    executor = GraphRunExecutor(
+        planner=planner, http_worker=http_worker, browser_worker=browser_worker, tool=tool
+    )
+    return executor, planner, http_worker, browser_worker, tool
+
+
+def assert_terminal(state: RunState, reason: TerminationReason) -> None:
+    assert state.status == RunStatus.FINISHED
+    assert state.termination_reason == reason
+    assert state.active_task_id is None
+    assert all(
+        task.status
+        in {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.REJECTED, TaskStatus.INTERRUPTED}
+        for task in state.tasks
+    )
+    assert sum(event.kind == "report" for event in state.execution_events) == 1
+    assert sum(event.kind == "termination" for event in state.execution_events) == 1
+    assert (
+        sum(event.kind == "invocation_start" for event in state.execution_events)
+        == state.iterations_used
+    )
+    assert RunState.model_validate_json(state.model_dump_json()) == state
+
+
+def trace(state: RunState) -> list[str]:
+    return [
+        str(event.details["node"]) if event.kind == "invocation_start" else event.kind
+        for event in state.execution_events
+        if event.kind in {"guard", "invocation_start", "report", "termination"}
+    ]
+
+
+@pytest.mark.parametrize("worker", [Worker.HTTP, Worker.BROWSER])
+def test_full_cycle_trace(worker: Worker, deployment_file: Path) -> None:
+    responses = [preparation(1, worker), interpretation(1)]
+    executor, planner, http, browser, tool = executor_for(
+        [response(proposal(worker).model_dump_json()), exhausted()],
+        http=responses if worker == Worker.HTTP else [],
+        browser=responses if worker == Worker.BROWSER else [],
+        tools=[result(1)],
+    )
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.TASK_EXHAUSTED)
+    assert trace(state) == [
+        "guard",
+        "planner",
+        "guard",
+        "worker_prepare",
+        "guard",
+        "tool",
+        "guard",
+        "worker_interpret",
+        "guard",
+        "planner",
+        "guard",
+        "report",
+        "termination",
+    ]
+    assert state.tasks[0].status == TaskStatus.COMPLETED
+    assert state.tasks[0].creation_iteration == 1
+    assert state.tasks[0].tool_result == result(1)
+    assert state.last_worker_result == state.tasks[0].assessment
+    assert len(http.calls) == (2 if worker == Worker.HTTP else 0)
+    assert len(browser.calls) == (2 if worker == Worker.BROWSER else 0)
+    assert len(planner.calls) == 2
+    assert len(tool.calls) == tool.close_calls == 1
+    assert tool.calls[0].specification.kind == ("http" if worker == Worker.HTTP else "browser")
+    assigned = http if worker == Worker.HTTP else browser
+    prepare_data = json.loads(assigned.calls[0].messages[-1].content)
+    interpret_data = json.loads(assigned.calls[1].messages[-1].content)
+    assert prepare_data["task"]["tool_result"] is None
+    assert interpret_data["task"]["tool_result"]["invocation_id"] == "invocation-3"
+    assert (
+        json.loads(planner.calls[-1].messages[-1].content)["last_worker_result"]["task_id"]
+        == "task-1"
+    )
+
+
+def test_alternating_workers_and_revisited_phases(deployment_file: Path) -> None:
+    workers = [Worker.HTTP, Worker.BROWSER, Worker.HTTP]
+    phases = [Phase.EXPLOITATION, Phase.VULNERABILITY_ANALYSIS, Phase.RECONNAISSANCE]
+    plans = [
+        response(proposal(worker, phase).model_dump_json())
+        for worker, phase in zip(workers, phases, strict=True)
+    ]
+    executor, _, http, browser, tool = executor_for(
+        [*plans, exhausted()],
+        http=[preparation(1), interpretation(1), preparation(3), interpretation(3)],
+        browser=[preparation(2, Worker.BROWSER), interpretation(2)],
+        tools=[result(index) for index in range(1, 4)],
+    )
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.TASK_EXHAUSTED)
+    assert [task.phase for task in state.tasks] == phases
+    assert [task.task_id for task in state.tasks] == ["task-1", "task-2", "task-3"]
+    assert len(http.calls) == 4 and len(browser.calls) == 2
+    assert len(tool.calls) == 3 and tool.close_calls == 1
+    assert state.iterations_used == 13
+    assert state.phase == Phase.RECONNAISSANCE
+    assert all(
+        event.details["reason"] == "synthetic phase choice"
+        for event in state.execution_events
+        if event.kind == "phase_transition"
+    )
+
+
+def test_immediate_exhaustion(deployment_file: Path) -> None:
+    executor, _, http, browser, tool = executor_for([exhausted()])
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.TASK_EXHAUSTED)
+    assert trace(state) == ["guard", "planner", "guard", "report", "termination"]
+    assert not state.tasks and not http.calls and not browser.calls and not tool.calls
+    assert tool.close_calls == 1
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "not json",
+        "[]",
+        '[{"kind":"task"},{"kind":"task"}]',
+        '{"kind":"route","next":"tool"}',
+        '{"kind":"task_exhausted","reason":"done","goto":"worker_prepare"}',
+        '{"kind":"task_exhausted","reason":"done","tasks":[]}',
+    ],
+)
+def test_illegal_planner_outputs(output: str, deployment_file: Path) -> None:
+    executor, planner, http, browser, tool = executor_for([response(output), exhausted()])
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.INVALID_OUTPUT)
+    assert len(planner.calls) == 1
+    assert not http.calls and not browser.calls and not tool.calls
+    assert not state.tasks
+    assert tool.close_calls == 1
+
+
+def test_unsupported_worker_and_simultaneous_tasks(deployment_file: Path) -> None:
+    valid = proposal().model_dump(mode="json")
+    bad_worker = json.loads(json.dumps(valid))
+    bad_worker["task"]["worker"] = ["HTTPWorker", "BrowserWorker"]
+    simultaneous = {**valid, "tasks": [valid["task"], valid["task"]]}
+    for bad in [bad_worker, simultaneous, {**valid, "next": "tool"}]:
+        executor, _, http, browser, tool = executor_for([response(json.dumps(bad))])
+        state = asyncio.run(executor.run(fresh(deployment_file)))
+        assert_terminal(state, TerminationReason.INVALID_OUTPUT)
+        assert not http.calls and not browser.calls and not tool.calls
+
+
+@pytest.mark.parametrize("stage", ["prepare", "interpret", "tool_task", "tool_invocation"])
+def test_mismatched_ids(stage: str, deployment_file: Path) -> None:
+    prepare = preparation(9 if stage == "prepare" else 1)
+    interpret = interpretation(9 if stage == "interpret" else 1)
+    tool_result = result(1).model_copy(
+        update={
+            "task_id": "wrong" if stage == "tool_task" else "task-1",
+            "invocation_id": "wrong" if stage == "tool_invocation" else "invocation-3",
+        }
+    )
+    executor, _, http, _, tool = executor_for(
+        [response(proposal().model_dump_json()), exhausted()],
+        [prepare, interpret],
+        tools=[tool_result],
+    )
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.INVALID_OUTPUT)
+    assert state.tasks[0].status == TaskStatus.REJECTED
+    assert len(tool.calls) == (0 if stage == "prepare" else 1)
+    assert len(http.calls) == (2 if stage == "interpret" else 1)
+
+
+def test_wrong_tool_kind_does_not_dispatch(deployment_file: Path) -> None:
+    executor, _, _, browser, tool = executor_for(
+        [response(proposal().model_dump_json())], [preparation(1, Worker.BROWSER)]
+    )
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.INVALID_OUTPUT)
+    assert not tool.calls and not browser.calls
+
+
+@pytest.mark.parametrize("maximum", range(1, 9))
+def test_iteration_limits_close_active_task(maximum: int, deployment_file: Path) -> None:
+    executor, _, _, _, tool = executor_for(
+        [response(proposal().model_dump_json())] * 3,
+        [preparation(1), interpretation(1), preparation(2), interpretation(2)],
+        tools=[result(1), result(2)],
+    )
+    state = asyncio.run(executor.run(fresh(deployment_file, maximum)))
+    assert_terminal(state, TerminationReason.ITERATION_LIMIT)
+    assert state.iterations_used == maximum
+    for task in state.tasks:
+        assert task.status == (
+            TaskStatus.COMPLETED
+            if maximum >= task.creation_iteration + 3
+            else TaskStatus.INTERRUPTED
+        )
+        if task.status == TaskStatus.INTERRUPTED:
+            assert task.interruption_reason == "iteration_limit"
+            assert task.assessment is None
+    assert tool.close_calls == 1
+
+
+@pytest.mark.parametrize("stage", ["planner", "prepare", "tool", "interpret"])
+def test_adapter_failure_terminates_without_retry(stage: str, deployment_file: Path) -> None:
+    # Empty scripts raise on exactly the chosen stage.
+    executor, planner, http, _, tool = executor_for(
+        [] if stage == "planner" else [response(proposal().model_dump_json())],
+        []
+        if stage == "prepare"
+        else [preparation(1)]
+        if stage == "interpret"
+        else [preparation(1), interpretation(1)],
+        tools=[] if stage == "tool" else [result(1)],
+    )
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.FATAL_ERROR)
+    assert len(planner.calls) == 1
+    assert len(http.calls) == {"planner": 0, "prepare": 1, "tool": 1, "interpret": 2}[stage]
+    assert tool.close_calls == 1
+    if state.tasks:
+        assert state.tasks[0].status == TaskStatus.FAILED
+
+
+def test_tool_error_result_retained(deployment_file: Path) -> None:
+    failure = result(1).model_copy(update={"error_code": "synthetic_failure"})
+    executor, _, http, _, _ = executor_for(
+        [response(proposal().model_dump_json())], [preparation(1)], tools=[failure]
+    )
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.FATAL_ERROR)
+    assert state.tasks[0].tool_result == failure
+    assert len(http.calls) == 1
+
+
+def test_invalid_output_precedes_iteration_limit(deployment_file: Path) -> None:
+    executor, _, _, _, _ = executor_for([response("invalid")])
+    state = asyncio.run(executor.run(fresh(deployment_file, 1)))
+    assert_terminal(state, TerminationReason.INVALID_OUTPUT)
+
+
+def test_exhaustion_at_budget_selects_iteration_limit(deployment_file: Path) -> None:
+    executor, _, _, _, _ = executor_for([exhausted()])
+    state = asyncio.run(executor.run(fresh(deployment_file, 1)))
+    assert_terminal(state, TerminationReason.ITERATION_LIMIT)
+
+
+def test_nonfresh_state_rejected_before_adapters(deployment_file: Path) -> None:
+    executor, planner, _, _, tool = executor_for([exhausted()])
+    state = fresh(deployment_file).model_copy(update={"iterations_used": 1})
+    with pytest.raises(ValueError, match="fresh initialized"):
+        asyncio.run(executor.run(state))
+    assert not planner.calls and not tool.calls and not tool.close_calls
+
+
+def test_cli_injection_uses_graph(
+    deployment_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
+    executor, _, _, _, tool = executor_for([exhausted()])
+    assert (
+        main(
+            [
+                "run",
+                "--target-url",
+                "http://example.invalid:8080",
+                "--max-iterations",
+                "8",
+                "--flag-regex",
+                "FLAG",
+            ],
+            executor=executor,
+        )
+        == 0
+    )
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["execution_mode"] == "mock"
+    assert outcome["termination_reason"] == "task_exhausted"
+    assert outcome["iterations_used"] == 1
+    assert tool.close_calls == 1
+
+
+class Probe:
+    def __init__(self) -> None:
+        self.active = 0
+        self.maximum = 0
+
+    async def enter(self) -> None:
+        self.active += 1
+        self.maximum = max(self.maximum, self.active)
+        await asyncio.sleep(0)
+
+    def leave(self) -> None:
+        self.active -= 1
+
+
+class ProbedModel(ScriptedModel):
+    def __init__(self, responses: list[ModelResponse], probe: Probe) -> None:
+        super().__init__(responses)
+        self.probe = probe
+
+    async def invoke(self, request: ModelRequest) -> ModelResponse:
+        await self.probe.enter()
+        try:
+            return await super().invoke(request)
+        finally:
+            self.probe.leave()
+
+
+class ProbedTool(ScriptedTool):
+    def __init__(self, responses: list[ToolResult], probe: Probe) -> None:
+        super().__init__(responses)
+        self.probe = probe
+
+    async def execute(self, execution: ToolExecution) -> ToolResult:
+        await self.probe.enter()
+        try:
+            # A hostile adapter can edit its input dictionary, never controller state.
+            if execution.specification.kind == "http":
+                execution.specification.headers["injected"] = "PRIVATE"
+            return await super().execute(execution)
+        finally:
+            self.probe.leave()
+
+
+def test_no_overlapping_adapters_and_input_mutation_isolated(deployment_file: Path) -> None:
+    probe = Probe()
+    tool = ProbedTool([result(1)], probe)
+    executor = GraphRunExecutor(
+        planner=ProbedModel([response(proposal().model_dump_json()), exhausted()], probe),
+        http_worker=ProbedModel([preparation(1), interpretation(1)], probe),
+        browser_worker=ProbedModel([], probe),
+        tool=tool,
+    )
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.TASK_EXHAUSTED)
+    assert probe.maximum == 1 and probe.active == 0
+    specification = state.tasks[0].tool_specification
+    assert specification is not None and specification.kind == "http"
+    assert specification.headers == {}
+    assert tool.close_calls == 1
+
+
+@pytest.mark.parametrize("stage", ["worker_prepare", "worker_interpret"])
+def test_workers_cannot_route_or_dispatch(stage: str, deployment_file: Path) -> None:
+    original = preparation(1) if stage == "worker_prepare" else interpretation(1)
+    payload = json.loads(original.content)
+    payload["goto"] = "BrowserWorker"
+    payload["task"] = proposal(Worker.BROWSER).model_dump(mode="json")
+    responses = [response(json.dumps(payload))]
+    if stage == "worker_interpret":
+        responses.insert(0, preparation(1))
+    executor, planner, _, browser, tool = executor_for(
+        [response(proposal().model_dump_json())], responses, tools=[result(1)]
+    )
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.INVALID_OUTPUT)
+    assert len(planner.calls) == 1
+    assert not browser.calls
+    assert len(tool.calls) == (1 if stage == "worker_interpret" else 0)
+
+
+class ClosingFailureTool(ScriptedTool):
+    async def close(self) -> None:
+        await super().close()
+        raise RuntimeError("PRIVATE")
+
+
+def test_cleanup_failure_is_not_success_and_is_not_retried(
+    deployment_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
+    tool = ClosingFailureTool([])
+    executor = GraphRunExecutor(
+        planner=ScriptedModel([exhausted()]),
+        http_worker=ScriptedModel([]),
+        browser_worker=ScriptedModel([]),
+        tool=tool,
+    )
+    assert (
+        main(
+            [
+                "run",
+                "--target-url",
+                "http://example.invalid:8080",
+                "--max-iterations",
+                "8",
+                "--flag-regex",
+                "FLAG",
+            ],
+            executor=executor,
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert "executor_failed" in captured.err and "PRIVATE" not in captured.err
+    assert captured.out == ""
+    assert tool.close_calls == 1
+
+
+class WaitingModel:
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def invoke(self, request: ModelRequest) -> ModelResponse:
+        self.started.set()
+        await self.release.wait()
+        return exhausted()
+
+
+def test_concurrent_use_rejected_and_cancellation_closes_tool(deployment_file: Path) -> None:
+    async def exercise() -> None:
+        planner = WaitingModel()
+        tool = ScriptedTool([])
+        executor = GraphRunExecutor(
+            planner=planner,
+            http_worker=ScriptedModel([]),
+            browser_worker=ScriptedModel([]),
+            tool=tool,
+        )
+        running = asyncio.create_task(executor.run(fresh(deployment_file)))
+        try:
+            await asyncio.wait_for(planner.started.wait(), timeout=2)
+            with pytest.raises(ValueError, match="already running"):
+                await executor.run(fresh(deployment_file))
+            assert tool.close_calls == 0
+        finally:
+            running.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(running, timeout=2)
+        assert tool.close_calls == 1
+
+    asyncio.run(exercise())

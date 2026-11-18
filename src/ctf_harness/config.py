@@ -143,7 +143,7 @@ def inspect_configuration(path: Path) -> InspectionResult:
         "Structural validation only: lab isolation, read-only behavior, "
         "and enforcement NOT verified.",
         "Live execution unavailable: the run interface uses a mock executor; "
-        "no run engine or provider adapter.",
+        "no live run engine or provider adapter.",
     ]
     if not (config.model.provider and config.model.model_id and config.model.tokenizer):
         notices.append("Provider, model, and tokenizer are unconfigured.")

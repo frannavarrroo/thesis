@@ -1,4 +1,4 @@
-"""Run boundary and explicit placeholder; no model or target execution yet."""
+"""Run boundary and default placeholder; live execution remains unavailable."""
 
 from typing import Literal, Protocol
 

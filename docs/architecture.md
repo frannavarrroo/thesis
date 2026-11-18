@@ -1,8 +1,8 @@
 # Architecture and ownership
 
-This scaffold implements data contracts, structural configuration inspection, and a
-noninteractive run interface backed by an explicit mock executor. It provides no
-executable agent graph, live adapter, or target tool.
+The package implements data contracts, configuration inspection, input preflight,
+and a sequential agent graph verified with offline adapters. The CLI default remains
+an unavailable-runtime mock. Live adapters and target tools remain deferred.
 
 ## Current modules
 
@@ -11,23 +11,23 @@ executable agent graph, live adapter, or target tool.
 | `contracts` | Typed serializable records, enums, and restricted node-output schemas. |
 | `config` | Read deployment TOML and referenced JSON; validate schemas/references and hash bytes. |
 | `ports` | Async model/tool protocols; evidence-store and deterministic-validation protocols. |
-| `testing` | Scripted model double with ordered responses and call recording. |
+| `testing` | Scripted model/tool doubles with ordered responses and call recording. |
 | `cli` | Local metadata, configuration inspection, and three-input noninteractive run command. |
 | `preflight` | IN-02 run entry validation with a bounded, isolated stdlib regex worker. |
+| `graph` | Offline LangGraph executor, controller-owned routing, one-task lifecycle and execution trace. |
 | `runtime` | Injectable async `RunExecutor`, minimal terminal `RunOutcome`, and explicit unavailable-runtime mock. |
 
 Pydantic records reject unknown fields and freeze attributes. Collections use tuples
 where practical, but JSON input dictionaries remain mutable: these are not a sandbox
-or an authorization boundary. Future controller code must validate fresh snapshots
-and enforce field ownership; `model_copy(update=...)` is not validated authorization.
+or an authorization boundary. The graph controller validates fresh snapshots
+and accepts only stage-specific outputs; `model_copy(update=...)` is not validated authorization.
 Schema acceptance establishes record shape, not whether evidence proves a claim.
 
 ## Future runtime modules
 
 | Module boundary | Planned responsibility |
 | --- | --- |
-| Controller | Own counters, task lifecycle, accepted state updates, stop precedence, cleanup. |
-| Graph | LangGraph wiring for the controller's permitted transitions; no fan-out. |
+| Controller extensions | Complete stop signals, cross-state references, evidence commits and cancellation supervision. |
 | Planner/workers | LangChain-backed typed proposals and prepare/interpret stages. |
 | Policy | Deterministically approve templates, scope, fingerprints, retries, and budgets. |
 | Transport/runtime | Guard every target request; isolate provider traffic; manage sessions and cancellation. |
@@ -36,7 +36,7 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 | Prompts | Construct bounded contexts from trusted policy and labeled untrusted data. |
 | Reporting | Render committed state locally into JSON and Markdown, outside iteration budget. |
 
-These runtime modules remain deferred. The interface placeholder `MockRunExecutor`
+These extensions remain deferred beyond the offline graph. The interface placeholder `MockRunExecutor`
 returns a terminal `fatal_error` with `runtime_not_implemented`, explicit mock mode,
 and zero model/target calls. It does not simulate a controller or successful solve.
 The CLI validates input/configuration contracts and calls `preflight_run` before
@@ -46,7 +46,7 @@ Executor exceptions return a sanitized local diagnostic and a non-success exit c
 The versioned `RunOutcome` is a minimal interface result, separate from future
 RP-01/RP-02 reporting; its status is always `finished`. It records run/input/lab
 identity, termination reason, counters, execution mode, and a nullable diagnostic.
-Serialized state transition enforcement remains deferred. Regex preflight uses
+Complete state-transition and cross-reference enforcement remains deferred. Regex preflight uses
 Python `re` without extra flags in an isolated stdlib-only subprocess, passing
 pattern text through JSON stdin. Compilation and `search("")` share the configured
 `regex_seconds` worker budget, including startup. A match on the empty string is
@@ -61,7 +61,45 @@ responsibility. The scripted double does not simulate a complete agent or enforc
 timeouts. Tools take one typed HTTP request or one browser-action sequence and return
 evidence references. Port methods do not themselves implement dispatch or policy.
 
-## Intended flow
+## Offline graph ownership (AR-01)
+
+`GraphRunExecutor.run` accepts only a fresh initialized state and returns terminal
+state; `execute` projects that result into the existing minimal `RunOutcome`. Callers
+must complete preflight first. A private per-invocation controller owns validated
+snapshots, IDs, counters, task status, phase transitions, routing and execution events.
+The executor rejects overlapping runs sharing its adapters. No controller handles
+are serialized. Async conditional routing selects exactly one successor; there is
+no fan-out, worker dispatch, model-controlled `Command`/`Send`, or automatic retry.
+
+The graph is START → guard → planner → guard → worker_prepare → guard → tool →
+guard → worker_interpret → guard → planner. Any guard can select report → END.
+Planner exhaustion passes through its following guard. Workers receive fresh
+stage-specific task data; interpretation includes the recorded tool result. Planner
+input includes current phase/objective and the last interpreted result. Inputs are
+copied before passing to adapters. These minimal projections are not ST-04–06 prompts.
+
+The controller checks worker/tool kind, task IDs and tool invocation IDs. Rejected
+outputs select `invalid_output`; adapter exceptions and tool error results select
+`fatal_error`. Guards select available signals in AR-05 order, including the iteration
+budget before task exhaustion, and preserve the chosen reason. Deadlines, policy
+signals, target request reservation and flag capture remain deferred. The graph
+recursion limit is derived from the iteration budget with room for guards/report.
+
+Tasks progress from planned through prepared/executing to completed; report closes
+remaining tasks as rejected, failed or interrupted and clears the active task.
+Local report/termination events occur once, outside the iteration budget, after
+closing the tool. Cleanup is attempted exactly once even if execution fails; a
+cleanup exception propagates as a sanitized failure, without claiming completion.
+`ScriptedTool` performs no target traffic and does not capture evidence. All graph
+outcomes are labeled mock, and ambient tracing/callbacks are disabled. Only offline
+adapters should be injected until live policy enforcement exists.
+
+Task context hashes cover immutable run configuration and action hashes cover
+planner proposals. They fill required fields provisionally, with no claim of ST-08
+canonicalization or ST-09 deduplication. Full report files and rejected-output artifacts
+remain deferred.
+
+## Intended full runtime flow
 
 ```text
 deployment + manifest + catalogue → validated configuration and content hashes
@@ -94,9 +132,10 @@ recursion limit is separate from the explicitly defined node-start counter.
   resources stay outside serialized state. Opaque references connect runtime
   resources to task context without exposing credentials to prompts.
 
-Runtime checks for cross-state references, legal transitions, budget reservation,
-deduplication, claim support, matching timeouts, and secret-safe prompt projection
-are deferred and are not implied by model validation in this milestone.
+The graph enforces its own one-task lifecycle, legal routing and iteration budget.
+Complete cross-state references, request-budget reservation, deduplication, claim
+support, matching timeouts, and secret-safe prompt projection remain deferred.
+Schema validation alone does not establish those properties.
 
 ## Manifest semantics
 

@@ -3,11 +3,11 @@
 A Python research project for a master's thesis on autonomous agents in isolated
 CTF laboratories. The specification is [requirements-revised.md](requirements-revised.md).
 
-The initial milestone includes typed contracts, local configuration inspection, an
-offline scripted model, and development checks. Graph execution, live model/tool
-adapters, policy enforcement, evidence storage, flag matching, and reporting are
-not implemented. A noninteractive `run` interface is available with an explicit mock
-runtime that reports execution as unavailable.
+The package includes typed contracts, local configuration inspection, input preflight,
+and a sequential LangGraph executor verified with offline model/tool doubles. Live
+model/tool adapters, policy enforcement, evidence storage, flag matching, and full
+reporting remain deferred. The noninteractive `run` command uses an explicit mock
+by default that reports live execution as unavailable.
 
 ## Development setup
 
@@ -97,7 +97,7 @@ or target call. Python execution callers should use
 `preflight_run(run_id, inputs, inspection)` before handing state to an executor;
 `RunInputs` and `initial_state` alone do not provide bounded regex validation.
 
-The current executor makes no model or target calls. It emits a versioned JSON
+The default executor makes no model or target calls. It emits a versioned JSON
 terminal outcome labeled `execution_mode: "mock"`, with `status: "finished"`,
 `termination_reason: "fatal_error"`, `diagnostic_code: "runtime_not_implemented"`,
 and zero iteration/request counters. This outcome is not the future RP-01/RP-02
@@ -109,6 +109,38 @@ completion from an injected executor. Executor exceptions produce a sanitized
 local diagnostic. Library callers can inject a `RunExecutor` with
 `main(arguments, executor=executor)`; the CLI uses `MockRunExecutor` by default.
 Live-model and registered-lab acceptance remain pending.
+
+## Offline graph execution
+
+`ctf_harness.graph.GraphRunExecutor` implements AR-01 routing using LangGraph and
+injected offline adapters. Construct it with `planner`, `http_worker`, and
+`browser_worker` model ports plus a `tool` port. `ScriptedModel` and `ScriptedTool`
+in `ctf_harness.testing` provide ordered responses and call recording; tool results
+must identify the expected task and invocation. Tests show complete HTTP/browser
+cycles, alternating workers, and phase revisits in `tests/unit/test_graph.py`.
+
+After IN-02 preflight, `await executor.run(state)` returns terminal `RunState` with
+the task ledger and execution events. `await executor.execute(state)` runs the same
+graph and returns the minimal `RunOutcome`. Either method consumes a fresh initialized
+state. Task IDs are `task-1`, `task-2`, etc.; counted invocation IDs are
+`invocation-1`, `invocation-2`, etc. The executor rejects concurrent use and closes
+its tool once per accepted run. Adapters must supply fresh or reusable resources
+for a later invocation; failed runs are not resumed.
+
+The controller routes one task at a time through planner, prepare, tool, and
+interpret, with guards before and after counted starts. Invalid routing proposals
+terminate as `invalid_output`; adapter failures terminate as `fatal_error`. No
+automatic retries or repair calls occur. Phases can be revisited, and exhaustion
+or the iteration budget ends the run with one local report event. Outcomes are
+labeled `mock`. Offline runs disable ambient tracing and external callbacks.
+
+Pass this executor to `main(arguments, executor=executor)` to exercise the CLI with
+scripted responses. The default CLI behavior remains unchanged. This graph has no
+live-target authorization: use offline adapters. It does not yet enforce deadlines,
+request budgets, manifest policy, evidence validation, or bounded prompt projection.
+Task fingerprint hashes are provisional proposal/context identifiers, not ST-08
+canonical action fingerprints. The report event and minimal outcome do not implement
+RP-01/RP-02 report files or evidence artifacts.
 
 ## Dependencies and optional browser installation
 
@@ -150,4 +182,4 @@ approved fixtures or certified for SSRF containment/read-only operations.
 
 Generated artifacts will live under `artifacts/<run-id>/` and are ignored by Git.
 Expected flags and evaluation answers belong in evaluator-only fixtures, not model
-inputs. Hosted CI, live evaluation, lab resets, and execution are later milestones.
+inputs. Hosted CI, live evaluation, lab resets, and live execution are later milestones.
