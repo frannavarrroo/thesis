@@ -12,7 +12,8 @@ from pydantic import ValidationError
 from ctf_harness import __version__
 from ctf_harness.config import configuration_path, inspect_configuration
 from ctf_harness.contracts.enums import TerminationReason
-from ctf_harness.contracts.run import RunInputs, initial_state
+from ctf_harness.contracts.run import RunInputs
+from ctf_harness.preflight import PreflightError, preflight_run
 from ctf_harness.runtime import MockRunExecutor, RunExecutor
 
 
@@ -39,7 +40,10 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
             else None
         )
         result = inspect_configuration(configuration_path())
-        state = initial_state(uuid4().hex, inputs, result) if inputs is not None else None
+        state = preflight_run(uuid4().hex, inputs, result) if inputs is not None else None
+    except PreflightError as error:
+        print(f"Input validation error: {error}", file=sys.stderr)
+        return 2
     except (OSError, ValueError, ValidationError, tomllib.TOMLDecodeError) as error:
         # Pydantic input dumps can contain credential values; never echo rejected inputs.
         if isinstance(error, ValidationError):

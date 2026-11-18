@@ -13,6 +13,7 @@ executable agent graph, live adapter, or target tool.
 | `ports` | Async model/tool protocols; evidence-store and deterministic-validation protocols. |
 | `testing` | Scripted model double with ordered responses and call recording. |
 | `cli` | Local metadata, configuration inspection, and three-input noninteractive run command. |
+| `preflight` | IN-02 run entry validation with a bounded, isolated stdlib regex worker. |
 | `runtime` | Injectable async `RunExecutor`, minimal terminal `RunOutcome`, and explicit unavailable-runtime mock. |
 
 Pydantic records reject unknown fields and freeze attributes. Collections use tuples
@@ -38,13 +39,22 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 These runtime modules remain deferred. The interface placeholder `MockRunExecutor`
 returns a terminal `fatal_error` with `runtime_not_implemented`, explicit mock mode,
 and zero model/target calls. It does not simulate a controller or successful solve.
-The CLI validates existing input/configuration contracts and initializes registered
-run state before invoking an executor once. No interactive input or retry occurs.
+The CLI validates input/configuration contracts and calls `preflight_run` before
+invoking an executor once. Preflight initializes registered run state and validates
+the regex before returning that state. No interactive input or retry occurs.
 Executor exceptions return a sanitized local diagnostic and a non-success exit code.
 The versioned `RunOutcome` is a minimal interface result, separate from future
 RP-01/RP-02 reporting; its status is always `finished`. It records run/input/lab
 identity, termination reason, counters, execution mode, and a nullable diagnostic.
-No serialized state transition enforcement or regex preflight is implied.
+Serialized state transition enforcement remains deferred. Regex preflight uses
+Python `re` without extra flags in an isolated stdlib-only subprocess, passing
+pattern text through JSON stdin. Compilation and `search("")` share the configured
+`regex_seconds` worker budget, including startup. A match on the empty string is
+rejected; zero-length matches requiring nonempty input are left for FL-01 filtering.
+Timeout kills/reaps the worker and rejects the invocation, as do late completion,
+invalid syntax, and worker failure. Diagnostics never include the pattern.
+OS process creation cannot always be interrupted; creation/cleanup can delay the
+return beyond the budget. Preflight does not match target response text.
 No provider SDK adapter has been selected. The `ModelPort` accepts a typed request
 and returns text plus usage; parsing/validating that text remains the controller's
 responsibility. The scripted double does not simulate a complete agent or enforce
@@ -55,7 +65,7 @@ evidence references. Port methods do not themselves implement dispatch or policy
 
 ```text
 deployment + manifest + catalogue → validated configuration and content hashes
-three run inputs → preflight → initial state
+three run inputs → preflight (initial state + bounded regex validation) → executor
 controller → planner → worker prepare → tool → worker interpret → planner
                    guards before/after every counted invocation
 any selected stop condition → deterministic report → resource cleanup/END
@@ -73,6 +83,8 @@ recursion limit is separate from the explicitly defined node-start counter.
 - `RunState` holds the fields from the revised requirements, with zero counters,
   empty ledgers, and explicit null initial control fields. `initial_state` matches
   the target to a registered origin but does not compile regexes or start execution.
+  Execution callers must use `preflight_run`, which revalidates inputs and completes
+  bounded regex checking before returning initialized state.
 - Planner outputs propose a task or exhaustion. Prepare outputs contain exactly one
   discriminated tool specification; interpret outputs contain an assessment.
   None exposes protected counter, configuration, or evidence-index fields.

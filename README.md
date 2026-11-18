@@ -78,7 +78,24 @@ CTF_HARNESS_CONFIG=config/deployment.example.toml .venv/bin/ctf-harness run \
 The command never prompts. Deployment settings use the same path rules as
 `check-config`; they are not additional run arguments. Unknown arguments and
 abbreviated run flags are rejected. Inputs pass through existing URL, integer,
-and registered-origin validation. Bounded regex preflight remains deferred (IN-02).
+and registered-origin validation. IN-02 preflight also compiles the regex and rejects
+patterns matching the empty string before invoking the executor. Python's `re`
+engine is used without extra flags; inline flags remain supported and pattern text
+is preserved. A pattern such as `(?=FLAG)` is accepted because it cannot match `""`;
+ignoring zero-length matches on response text remains future FL-01 work.
+
+Regex preflight runs in an isolated Python subprocess with the installed
+`limits.regex_seconds` budget covering worker startup, compilation, and checking
+against the empty string. Timed-out workers are killed and reaped; late results
+are rejected. OS process creation cannot always be interrupted, and process
+creation/cleanup overhead may delay return beyond that budget.
+
+Regex rejection prints a local `Input validation error` with one of
+`regex_invalid`, `regex_matches_empty`, `regex_timeout`, or `regex_worker_failed`,
+without echoing the pattern. It exits with code `2` and makes no executor, model,
+or target call. Python execution callers should use
+`preflight_run(run_id, inputs, inspection)` before handing state to an executor;
+`RunInputs` and `initial_state` alone do not provide bounded regex validation.
 
 The current executor makes no model or target calls. It emits a versioned JSON
 terminal outcome labeled `execution_mode: "mock"`, with `status: "finished"`,

@@ -64,7 +64,8 @@ class RunState(Record):
 def initial_state(run_id: str, inputs: RunInputs, inspection: InspectionResult) -> RunState:
     """Build an initial snapshot for a registered origin, without starting execution.
 
-    This is not full IN-02 preflight: bounded regex compilation belongs to the run engine.
+    This is only initialization. Execution callers must use preflight_run for IN-02
+    validation, including bounded regex compilation.
     """
     origin = normalize_origin(inputs.target_url)
     lab = next((item for item in inspection.labs if item.target_origin == origin), None)

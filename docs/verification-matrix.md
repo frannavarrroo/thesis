@@ -1,8 +1,9 @@
 # Requirement verification matrix
 
 Source: [revised requirements](../requirements-revised.md). Each row retains the full
-acceptance method and pass condition. **No requirement is claimed fully implemented**
-by this scaffold. Existing tests cover only the portions explicitly listed.
+acceptance method and pass condition. IN-02 is implemented and verified at the run
+entrypoint with offline runtime spies. Other requirements remain partial or deferred
+as listed; input checks do not establish live-agent or runtime-policy acceptance.
 
 IN-01 has a noninteractive interface and mock executor checks. Its full live
 acceptance remains pending; the placeholder explicitly reports unavailable execution.
@@ -14,7 +15,7 @@ does not establish live-agent behavior.
 | ID | Current status | Existing checks | Full acceptance method / pass condition |
 | --- | --- | --- | --- |
 | IN-01 | Interface implemented; mock executor verified; live-model/lab acceptance pending | tests/unit/test_cli.py (required/exact arguments, registered manifest forwarding, rejection before executor, sanitized failures, installed command with closed stdin) | Launch each registered lab through this interface with a stub model and then with the configured live model. Pass if each run reaches a terminal result without reading interactive input. |
-| IN-02 | Partial: URL/type and registered-origin checks; bounded regex preflight deferred | tests/contracts/test_contracts.py | Table-driven valid/invalid inputs, including zero, negative values, booleans, invalid regex, empty-match regex, unsupported schemes, and unregistered origins. Pass if accepted/rejected cases and call counts match this rule. |
+| IN-02 | Implemented at run entrypoint; offline acceptance verified, including bounded regex preflight | tests/contracts/test_contracts.py; tests/unit/test_preflight.py; tests/unit/test_cli.py (input tables, executor/model/target call counts, isolated worker timeout/reaping and failures) | Table-driven valid/invalid inputs, including zero, negative values, booleans, invalid regex, empty-match regex, unsupported schemes, and unregistered origins. Pass if accepted/rejected cases and call counts match this rule. |
 | IN-03 | Partial: package/locks and browser revision source; live model and run version recording deferred | tests/unit/test_cli.py; clean-environment installation | Inspect the lockfile, imports, runtime version record, and configuration; build a clean environment from them and complete a smoke run. Pass if the declared stack is used and dependency versions match. A mutable provider model alias shall be recorded as such, without claiming model-weight reproducibility. |
 | IN-04 | Partial: configuration shape/finite limits; runtime enforcement deferred | tests/unit/test_config.py | Reject a configuration missing a limit or containing a nonpositive/unbounded value; exercise each boundary with a controlled fixture. Pass if configured limits are enforced and the applied values appear in the run record. |
 | SC-01 | Deferred | None yet | Use instrumented in-scope and out-of-scope servers and browser fixtures for each listed request source, URL normalization cases, and redirect chains. Pass if the out-of-scope server receives zero harness requests and denied attempts are logged. |
