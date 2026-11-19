@@ -4,7 +4,7 @@ from collections import deque
 from collections.abc import Iterable
 
 from ctf_harness.contracts.tasks import ToolResult
-from ctf_harness.ports import ToolExecution
+from ctf_harness.ports import ToolCapturePort, ToolExecution
 
 
 class ScriptedTool:
@@ -17,7 +17,7 @@ class ScriptedTool:
     def calls(self) -> tuple[ToolExecution, ...]:
         return tuple(self._calls)
 
-    async def execute(self, execution: ToolExecution) -> ToolResult:
+    async def execute(self, execution: ToolExecution, *, capture: ToolCapturePort) -> ToolResult:
         self._calls.append(execution.model_copy(deep=True))
         if not self._responses:
             raise RuntimeError("scripted tool responses exhausted")

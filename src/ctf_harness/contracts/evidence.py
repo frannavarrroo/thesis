@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import AwareDatetime, JsonValue
+from pydantic import AwareDatetime, Field, JsonValue
 
 from ctf_harness.contracts.base import Counter, Identifier, Record, Sha256
 
@@ -21,6 +21,15 @@ class EvidenceMetadata(Record):
     truncated: bool
 
 
+class RequestRecord(Record):
+    request_id: Identifier
+    task_id: Identifier
+    invocation_id: Identifier
+    started_at: AwareDatetime
+    method: Literal["GET", "POST"]
+    url: Identifier
+
+
 class EvidenceReference(Record):
     evidence_id: Identifier
     start: Counter | None = None
@@ -32,7 +41,7 @@ class FlagMatch(Record):
     evidence_id: Identifier
     start: Counter
     end: Counter
-    text: Identifier
+    text: str = Field(min_length=1)
 
 
 class ExecutionEvent(Record):

@@ -14,6 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
+from ctf_harness.capture import CaptureCollector
 from ctf_harness.contracts.enums import RunStatus, TaskStatus, TerminationReason, Worker
 from ctf_harness.contracts.evidence import ExecutionEvent, MessageRecord
 from ctf_harness.contracts.run import RunState
@@ -26,7 +27,17 @@ from ctf_harness.contracts.tasks import (
     WorkerPreparation,
     WorkerResult,
 )
-from ctf_harness.ports import ModelPort, ModelRequest, ToolExecution, ToolPort
+from ctf_harness.ports import (
+    EvidenceStore,
+    FlagMatcher,
+    ModelPort,
+    ModelRequest,
+    RequestLimitError,
+    RunDeadlineError,
+    ToolExecution,
+    ToolPort,
+    ToolTimeoutError,
+)
 from ctf_harness.runtime import RunOutcome
 
 # Pydantic accepts Annotated unions; mypy does not yet accept this TypeForm.
@@ -79,7 +90,7 @@ class GraphRunExecutor:
     """Run the real graph with explicitly injected offline model/tool implementations.
 
     Callers must complete IN-02 preflight first. This executor supplies no network
-    containment, evidence capture, live adapter, or full report implementation.
+    containment, live adapter, or full report implementation.
     Resource ownership transfers for each invocation: tool.close() is called once.
     """
 
@@ -90,10 +101,14 @@ class GraphRunExecutor:
         http_worker: ModelPort,
         browser_worker: ModelPort,
         tool: ToolPort,
+        evidence_store: EvidenceStore | None = None,
+        flag_matcher: FlagMatcher | None = None,
     ) -> None:
         self._planner = planner
         self._workers = {Worker.HTTP: http_worker, Worker.BROWSER: browser_worker}
         self._tool = tool
+        self._store = evidence_store
+        self._matcher = flag_matcher
         self._running = False
 
     async def execute(self, state: RunState) -> RunOutcome:
@@ -111,7 +126,9 @@ class GraphRunExecutor:
         if self._running:
             raise ValueError("graph executor is already running")
         self._running = True
-        controller = _Controller(self._planner, self._workers, self._tool)
+        controller = _Controller(
+            self._planner, self._workers, self._tool, self._store, self._matcher
+        )
         try:
             return await controller.run(state)
         finally:
@@ -123,11 +140,18 @@ class GraphRunExecutor:
 
 class _Controller:
     def __init__(
-        self, planner: ModelPort, workers: dict[Worker, ModelPort], tool: ToolPort
+        self,
+        planner: ModelPort,
+        workers: dict[Worker, ModelPort],
+        tool: ToolPort,
+        store: EvidenceStore | None,
+        matcher: FlagMatcher | None,
     ) -> None:
         self.planner = planner
         self.workers = workers
         self.tool = tool
+        self.store = store
+        self.matcher = matcher
         self.closed = False
 
     async def close(self) -> None:
@@ -185,6 +209,8 @@ class _Controller:
         signals = {data["signal"]}
         if state.flag_matches:
             signals.add(TerminationReason.FLAG_FOUND)
+        if state.requests_started >= state.config.deployment.limits.target_requests_per_run:
+            signals.add(TerminationReason.REQUEST_LIMIT)
         if state.iterations_used >= state.config.inputs.max_iterations:
             signals.add(TerminationReason.ITERATION_LIMIT)
         if data["exhausted"]:
@@ -368,20 +394,85 @@ class _Controller:
             specification=task.tool_specification,
             timeout_seconds=state.config.deployment.limits.tool_call_seconds,
         )
+        collector = CaptureCollector(state, invocation, self.store, self.matcher)
+        signals: set[TerminationReason] = set()
+        errors: list[str] = []
+        result: ToolResult | None = None
         try:
-            raw = await self.tool.execute(execution.model_copy(deep=True))
+            raw = await self.tool.execute(execution.model_copy(deep=True), capture=collector)
+        except ToolTimeoutError:
+            signals.add(TerminationReason.FATAL_ERROR)
+            errors.append("tool_timeout")
+        except RunDeadlineError:
+            signals.add(TerminationReason.DEADLINE_EXCEEDED)
+            errors.append("run_deadline")
+        except RequestLimitError:
+            signals.add(TerminationReason.REQUEST_LIMIT)
+            errors.append("request_limit")
         except Exception:
-            return self.failure(data, state, "tool", invalid=False)
-        try:
-            result = ToolResult.model_validate(raw.model_dump())
-            if result.task_id != task.task_id or result.invocation_id != invocation:
-                raise ValueError("mismatched tool result")
-        except (ValidationError, ValueError):
-            return self.failure(data, state, "tool", invalid=True)
-        state = _task_update(state, tool_result=result)
-        if result.error_code:
-            return self.failure(data, state, "tool", invalid=False)
-        return self.end(data, state, "tool", "worker_interpret")
+            signals.add(TerminationReason.FATAL_ERROR)
+            errors.append("adapter_failed")
+        else:
+            try:
+                result = ToolResult.model_validate(raw.model_dump())
+                if result.task_id != task.task_id or result.invocation_id != invocation:
+                    raise ValueError("mismatched tool result")
+                captured_ids = tuple(item.metadata.evidence_id for item in collector.evidence)
+                if not set(result.evidence_ids).issubset(captured_ids):
+                    raise ValueError("uncaptured tool evidence")
+                result = ToolResult.model_validate(
+                    result.model_dump()
+                    | {"evidence_ids": tuple(dict.fromkeys((*result.evidence_ids, *captured_ids)))}
+                )
+                if result.error_code:
+                    signals.add(TerminationReason.FATAL_ERROR)
+                    errors.append(result.error_code)
+            except (ValueError, AttributeError):
+                result = None
+                signals.add(TerminationReason.INVALID_OUTPUT)
+                errors.append("invalid_output")
+        # Settlement runs for successful, partial-error, and interrupted tool invocations.
+        collector.settle(state)
+        state = _commit(
+            state,
+            request_records=(*state.request_records, *collector.requests),
+            requests_started=state.requests_started + len(collector.requests),
+            evidence_index=(*state.evidence_index, *(item.metadata for item in collector.evidence)),
+            flag_matches=(*state.flag_matches, *collector.matches),
+        )
+        for request in collector.requests:
+            state = _event(state, "request_started", request_id=request.request_id)
+        for evidence in collector.evidence:
+            state = _event(state, "evidence_committed", evidence_id=evidence.metadata.evidence_id)
+        for match in collector.matches:
+            state = _event(
+                state, "flag_match", evidence_id=match.evidence_id, start=match.start, end=match.end
+            )
+        if result is not None:
+            state = _task_update(state, tool_result=result)
+        elif errors and "invalid_output" not in errors:
+            # This is a controller-recorded partial tool result, never a worker assessment.
+            state = _task_update(
+                state,
+                tool_result=ToolResult(
+                    task_id=task.task_id,
+                    invocation_id=invocation,
+                    evidence_ids=tuple(item.metadata.evidence_id for item in collector.evidence),
+                    error_code=errors[0],
+                ),
+            )
+        if collector.errors:
+            signals.add(TerminationReason.FATAL_ERROR)
+            errors.extend(collector.errors)
+        for code in errors:
+            state = _event(state, "error", node="tool", code=code)
+        if errors:
+            state = _task_update(state, error_code=errors[-1])
+        ended = self.end(data, state, "tool", "worker_interpret")
+        return {
+            **ended,
+            "signal": next((reason for reason in TerminationReason if reason in signals), None),
+        }
 
     async def interpret(self, data: _GraphState) -> _GraphState:
         state, invocation = self.start(data, "worker_interpret")
@@ -435,5 +526,9 @@ class _Controller:
             requests_started=state.requests_started,
             execution_mode="mock",
             diagnostic_code=str(errors[-1].details["code"]) if errors else None,
+            tasks=state.tasks,
+            evidence_index=state.evidence_index,
+            request_records=state.request_records,
+            flag_matches=state.flag_matches,
         )
         return {**data, "snapshot": state, "outcome": outcome}

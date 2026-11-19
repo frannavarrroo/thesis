@@ -5,9 +5,10 @@ CTF laboratories. The specification is [requirements-revised.md](requirements-re
 
 The package includes typed contracts, local configuration inspection, input preflight,
 and a sequential LangGraph executor verified with offline model/tool doubles. Live
-model/tool adapters, policy enforcement, evidence storage, flag matching, and full
-reporting remain deferred. The noninteractive `run` command uses an explicit mock
-by default that reports live execution as unavailable.
+model/tool adapters, policy enforcement, persistent evidence storage, real flag matching,
+and full reporting remain deferred. Tool captures can be committed to an injected
+evidence store before graph guards run. The noninteractive `run` command uses an
+explicit mock by default that reports live execution as unavailable.
 
 ## Development setup
 
@@ -137,10 +138,47 @@ labeled `mock`. Offline runs disable ambient tracing and external callbacks.
 Pass this executor to `main(arguments, executor=executor)` to exercise the CLI with
 scripted responses. The default CLI behavior remains unchanged. This graph has no
 live-target authorization: use offline adapters. It does not yet enforce deadlines,
-request budgets, manifest policy, evidence validation, or bounded prompt projection.
+request reservation before dispatch, manifest policy, or bounded prompt projection.
+It counts reported started requests and checks their budget after tool settlement.
 Task fingerprint hashes are provisional proposal/context identifiers, not ST-08
 canonical action fingerprints. The report event and minimal outcome do not implement
 RP-01/RP-02 report files or evidence artifacts.
+
+## Tool capture and interrupted runs (AR-06)
+
+Tools implement `execute(execution, *, capture)` and may call
+`capture.record_request(RequestRecord(...))` when a request starts and
+`capture.append_evidence(EvidenceWrite(...))` as bytes become available. IDs must be
+unique within the run and identify the current task/invocation. Captures live outside
+the tool return value, so a later exception or invalid result cannot erase them.
+The sink validates ownership, lengths and SHA-256 hashes, then persists bytes before
+accepting metadata. It closes to further writes when the tool settles.
+
+Construct `GraphRunExecutor` with `evidence_store` and `flag_matcher` to accept evidence.
+For offline use, `InMemoryEvidenceStore` and `ScriptedFlagMatcher` live in
+`ctf_harness.testing.capture`. Use a fresh store per run: evidence IDs are run-local.
+`ScriptedFlagMatcher` returns supplied matches and never executes a regex. The
+controller checks match offsets and exact text against stored decoded evidence;
+only textual response bodies and DOM text reach the matcher. Real bounded matching
+remains FL-01/FL-02 work. Missing capture dependencies fail explicitly.
+
+The controller commits accepted evidence, started requests, and validated matches
+before the post-tool guard, even after partial-response errors. Request counts
+reflect accepted started-request records, not tool calls. A valid captured flag
+outranks simultaneous errors and exhausted budgets. A stopped task whose tool started
+but whose interpretation was skipped is `interrupted` with the selected reason,
+retained evidence and errors, and no fabricated worker assessment.
+
+Trusted offline transports can raise `ToolTimeoutError`, `RunDeadlineError`, or
+`RequestLimitError` from `ctf_harness.ports` after recording partial captures. These
+signal interfaces do not implement timeouts, cancellation supervision, or request
+reservation; those remain AR-07 work. Generic tool errors also retain accepted captures.
+
+Both terminal state and minimal `RunOutcome` include `tasks`, `evidence_index`,
+`request_records`, and `flag_matches`. Evidence bytes remain readable from the
+injected store. This additive output change keeps schema version `1`; it does not
+produce RP-01/RP-02 report files or disk artifacts. `tests/unit/test_capture.py`
+verifies the commit ordering and interruption behavior with offline doubles.
 
 ## Dependencies and optional browser installation
 

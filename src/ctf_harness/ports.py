@@ -8,7 +8,13 @@ from typing import Literal, Protocol
 from pydantic import JsonValue
 
 from ctf_harness.contracts.base import Identifier, PositiveInt, PositiveSeconds, Record
-from ctf_harness.contracts.evidence import EvidenceMetadata, EvidenceReference, MessageRecord
+from ctf_harness.contracts.evidence import (
+    EvidenceMetadata,
+    EvidenceReference,
+    FlagMatch,
+    MessageRecord,
+    RequestRecord,
+)
 from ctf_harness.contracts.tasks import ToolResult, ToolSpecification
 
 
@@ -38,7 +44,9 @@ class ToolExecution(Record):
 
 
 class ToolPort(Protocol):
-    async def execute(self, execution: ToolExecution) -> ToolResult: ...
+    async def execute(
+        self, execution: ToolExecution, *, capture: "ToolCapturePort"
+    ) -> ToolResult: ...
 
     async def close(self) -> None: ...
 
@@ -46,6 +54,30 @@ class ToolPort(Protocol):
 class EvidenceWrite(Record):
     metadata: EvidenceMetadata
     content: bytes
+
+
+class ToolCapturePort(Protocol):
+    def record_request(self, request: RequestRecord) -> None: ...
+
+    def append_evidence(self, evidence: EvidenceWrite) -> None: ...
+
+
+class FlagMatcher(Protocol):
+    def match(
+        self, evidence: EvidenceWrite, *, pattern: str, timeout_seconds: float
+    ) -> tuple[FlagMatch, ...]: ...
+
+
+class ToolTimeoutError(TimeoutError):
+    """Trusted transport signal; enforcement belongs to the future supervisor."""
+
+
+class RunDeadlineError(TimeoutError):
+    """Trusted run deadline signal, after the tool has settled."""
+
+
+class RequestLimitError(RuntimeError):
+    """Trusted request budget signal, after the tool has settled."""
 
 
 class EvidenceStore(Protocol):

@@ -12,6 +12,7 @@ from ctf_harness.contracts.evidence import (
     ExecutionEvent,
     FlagMatch,
     MessageRecord,
+    RequestRecord,
 )
 from ctf_harness.contracts.findings import Finding, Hypothesis, Observation
 from ctf_harness.contracts.labs import normalize_origin
@@ -54,6 +55,7 @@ class RunState(Record):
     evidence_index: tuple[EvidenceMetadata, ...] = ()
     messages: tuple[MessageRecord, ...] = ()
     iterations_used: Counter = 0
+    request_records: tuple[RequestRecord, ...] = ()
     requests_started: Counter = 0
     execution_events: tuple[ExecutionEvent, ...] = ()
     flag_matches: tuple[FlagMatch, ...] = ()

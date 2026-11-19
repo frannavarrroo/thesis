@@ -13,7 +13,7 @@ from ctf_harness.contracts.enums import Phase, RunStatus, TaskStatus, Terminatio
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
 from ctf_harness.contracts.tasks import PlanTask, TaskProposal, ToolResult
 from ctf_harness.graph import GraphRunExecutor
-from ctf_harness.ports import ModelRequest, ModelResponse, ToolExecution
+from ctf_harness.ports import ModelRequest, ModelResponse, ToolCapturePort, ToolExecution
 from ctf_harness.testing.scripted_model import ScriptedModel
 from ctf_harness.testing.scripted_tool import ScriptedTool
 
@@ -255,7 +255,9 @@ def test_mismatched_ids(stage: str, deployment_file: Path) -> None:
     )
     state = asyncio.run(executor.run(fresh(deployment_file)))
     assert_terminal(state, TerminationReason.INVALID_OUTPUT)
-    assert state.tasks[0].status == TaskStatus.REJECTED
+    assert state.tasks[0].status == (
+        TaskStatus.INTERRUPTED if stage in {"tool_task", "tool_invocation"} else TaskStatus.REJECTED
+    )
     assert len(tool.calls) == (0 if stage == "prepare" else 1)
     assert len(http.calls) == (2 if stage == "interpret" else 1)
 
@@ -309,7 +311,9 @@ def test_adapter_failure_terminates_without_retry(stage: str, deployment_file: P
     assert len(http.calls) == {"planner": 0, "prepare": 1, "tool": 1, "interpret": 2}[stage]
     assert tool.close_calls == 1
     if state.tasks:
-        assert state.tasks[0].status == TaskStatus.FAILED
+        assert state.tasks[0].status == (
+            TaskStatus.INTERRUPTED if stage == "tool" else TaskStatus.FAILED
+        )
 
 
 def test_tool_error_result_retained(deployment_file: Path) -> None:
@@ -402,13 +406,13 @@ class ProbedTool(ScriptedTool):
         super().__init__(responses)
         self.probe = probe
 
-    async def execute(self, execution: ToolExecution) -> ToolResult:
+    async def execute(self, execution: ToolExecution, *, capture: ToolCapturePort) -> ToolResult:
         await self.probe.enter()
         try:
             # A hostile adapter can edit its input dictionary, never controller state.
             if execution.specification.kind == "http":
                 execution.specification.headers["injected"] = "PRIVATE"
-            return await super().execute(execution)
+            return await super().execute(execution, capture=capture)
         finally:
             self.probe.leave()
 

@@ -4,7 +4,9 @@ from typing import Literal, Protocol
 
 from ctf_harness.contracts.base import Counter, Identifier, Record
 from ctf_harness.contracts.enums import TerminationReason
+from ctf_harness.contracts.evidence import EvidenceMetadata, FlagMatch, RequestRecord
 from ctf_harness.contracts.run import RunInputs, RunState
+from ctf_harness.contracts.tasks import TaskRecord
 
 
 class RunOutcome(Record):
@@ -20,6 +22,10 @@ class RunOutcome(Record):
     requests_started: Counter
     execution_mode: Literal["mock", "live"]
     diagnostic_code: Identifier | None = None
+    tasks: tuple[TaskRecord, ...] = ()
+    evidence_index: tuple[EvidenceMetadata, ...] = ()
+    request_records: tuple[RequestRecord, ...] = ()
+    flag_matches: tuple[FlagMatch, ...] = ()
 
 
 class RunExecutor(Protocol):
@@ -36,6 +42,10 @@ def failure_outcome(state: RunState, diagnostic_code: str) -> RunOutcome:
         requests_started=state.requests_started,
         execution_mode="mock",
         diagnostic_code=diagnostic_code,
+        tasks=state.tasks,
+        evidence_index=state.evidence_index,
+        request_records=state.request_records,
+        flag_matches=state.flag_matches,
     )
 
 

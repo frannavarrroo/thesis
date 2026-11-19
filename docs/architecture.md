@@ -10,11 +10,12 @@ an unavailable-runtime mock. Live adapters and target tools remain deferred.
 | --- | --- |
 | `contracts` | Typed serializable records, enums, and restricted node-output schemas. |
 | `config` | Read deployment TOML and referenced JSON; validate schemas/references and hash bytes. |
-| `ports` | Async model/tool protocols; evidence-store and deterministic-validation protocols. |
-| `testing` | Scripted model/tool doubles with ordered responses and call recording. |
+| `ports` | Model/tool protocols, capture sink, evidence store, flag matcher, trusted interruption signals and validation protocols. |
+| `testing` | Scripted model/tool and flag-matcher doubles; in-memory evidence store. |
 | `cli` | Local metadata, configuration inspection, and three-input noninteractive run command. |
 | `preflight` | IN-02 run entry validation with a bounded, isolated stdlib regex worker. |
-| `graph` | Offline LangGraph executor, controller-owned routing, one-task lifecycle and execution trace. |
+| `graph` | Offline LangGraph executor, controller-owned routing, one-task lifecycle, capture commits and execution trace. |
+| `capture` | Invocation-local capture validation, persistence and grounded-match checks before guards. |
 | `runtime` | Injectable async `RunExecutor`, minimal terminal `RunOutcome`, and explicit unavailable-runtime mock. |
 
 Pydantic records reject unknown fields and freeze attributes. Collections use tuples
@@ -27,11 +28,11 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 
 | Module boundary | Planned responsibility |
 | --- | --- |
-| Controller extensions | Complete stop signals, cross-state references, evidence commits and cancellation supervision. |
+| Controller extensions | Complete stop signals, cross-state references and cancellation supervision. |
 | Planner/workers | LangChain-backed typed proposals and prepare/interpret stages. |
 | Policy | Deterministically approve templates, scope, fingerprints, retries, and budgets. |
 | Transport/runtime | Guard every target request; isolate provider traffic; manage sessions and cancellation. |
-| Evidence | Append immutable captured artifacts, hashes, offsets, and metadata. |
+| Evidence | Persistent artifacts and live capture; injected in-memory capture commits exist. |
 | Validation | Evaluate registered observables against captured evidence. |
 | Prompts | Construct bounded contexts from trusted policy and labeled untrusted data. |
 | Reporting | Render committed state locally into JSON and Markdown, outside iteration budget. |
@@ -45,7 +46,8 @@ the regex before returning that state. No interactive input or retry occurs.
 Executor exceptions return a sanitized local diagnostic and a non-success exit code.
 The versioned `RunOutcome` is a minimal interface result, separate from future
 RP-01/RP-02 reporting; its status is always `finished`. It records run/input/lab
-identity, termination reason, counters, execution mode, and a nullable diagnostic.
+identity, termination reason, counters, execution mode, a nullable diagnostic, task
+records, evidence metadata, started-request records, and flag matches.
 Complete state-transition and cross-reference enforcement remains deferred. Regex preflight uses
 Python `re` without extra flags in an isolated stdlib-only subprocess, passing
 pattern text through JSON stdin. Compilation and `search("")` share the configured
@@ -81,12 +83,15 @@ copied before passing to adapters. These minimal projections are not ST-04–06 
 The controller checks worker/tool kind, task IDs and tool invocation IDs. Rejected
 outputs select `invalid_output`; adapter exceptions and tool error results select
 `fatal_error`. Guards select available signals in AR-05 order, including the iteration
-budget before task exhaustion, and preserve the chosen reason. Deadlines, policy
-signals, target request reservation and flag capture remain deferred. The graph
+budget before task exhaustion, and preserve the chosen reason. Request counts and
+flag captures now come from the commit path below; trusted timeout signals are
+supported. Deadline enforcement, policy signals and request reservation remain deferred. The graph
 recursion limit is derived from the iteration budget with room for guards/report.
 
 Tasks progress from planned through prepared/executing to completed; report closes
 remaining tasks as rejected, failed or interrupted and clears the active task.
+A tool-stage stop always leaves its unassessed task interrupted with the selected
+reason; pre-tool and interpretation failures retain their earlier status behavior.
 Local report/termination events occur once, outside the iteration budget, after
 closing the tool. Cleanup is attempted exactly once even if execution fails; a
 cleanup exception propagates as a sanitized failure, without claiming completion.
@@ -98,6 +103,44 @@ Task context hashes cover immutable run configuration and action hashes cover
 planner proposals. They fill required fields provisionally, with no claim of ST-08
 canonicalization or ST-09 deduplication. Full report files and rejected-output artifacts
 remain deferred.
+
+## Capture commits (AR-06)
+
+`ToolPort.execute(execution, *, capture)` receives an invocation-local capture sink
+outside serialized state. `record_request` accepts a typed started-request record;
+`append_evidence` accepts bytes plus metadata. The collector validates ownership,
+run-local ID uniqueness, byte length and content hash, persists bytes, and retains
+accepted items independently of the tool result. Capture validation/store failures
+are latched, even if the adapter catches the exception. The sink is sealed when the
+tool settles; later callbacks cannot change committed state.
+
+On normal return, error result, or exception, the controller settles the collector.
+Eligible retained response bodies and DOM text are passed in capture order to the
+injected trusted matcher, with the configured pattern and regex budget. Returned
+matches are ordered by character offset and validated against stored decoded text,
+with nonempty spans and exact text. Matching failure retains earlier valid matches.
+This grounds supplied matches but does not implement a regex engine or enforce its
+budget. Flag text preserves whitespace. Network records and nontext bodies are not
+searched. Evidence encoding is used when supplied, otherwise UTF-8, with replacement
+of invalid bytes; complete live decoding/capture behavior remains deferred.
+
+Accepted requests, evidence metadata and matches commit before the tool's following
+guard, with explicit execution events. `requests_started` increases once per accepted
+request record. The guard recognizes request exhaustion; transport-side reservation
+is still deferred. `ToolTimeoutError` selects fatal error, `RunDeadlineError` selects
+run deadline, and `RequestLimitError` selects request exhaustion. These signals come
+from trusted adapters/doubles after settlement; no supervisor is implemented here.
+Flag matches outrank these errors according to AR-05.
+
+An exception may produce a controller-recorded partial `ToolResult` containing
+accepted evidence IDs and its error code. This is not a worker assessment. Invalid
+returned IDs never erase captures and select invalid output. If interpretation is
+skipped, report closes the task as interrupted, preserves captures and errors, and
+records the selected interruption reason. The minimal outcome includes task,
+evidence, request and match ledgers. Bytes remain in the injected `EvidenceStore`;
+`InMemoryEvidenceStore` is an offline, run-scoped double. Persistent files and full
+report rendering remain deferred. `ScriptedFlagMatcher` only returns configured
+matches; offline AR-06 acceptance does not establish FL-01/02 or AR-07 acceptance.
 
 ## Intended full runtime flow
 
