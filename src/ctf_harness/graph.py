@@ -15,6 +15,7 @@ from langsmith import tracing_context
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from ctf_harness.capture import CaptureCollector
+from ctf_harness.config import Limits
 from ctf_harness.contracts.enums import RunStatus, TaskStatus, TerminationReason, Worker
 from ctf_harness.contracts.evidence import ExecutionEvent, MessageRecord
 from ctf_harness.contracts.run import RunState
@@ -39,6 +40,7 @@ from ctf_harness.ports import (
     ToolTimeoutError,
 )
 from ctf_harness.runtime import RunOutcome
+from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
 
 # Pydantic accepts Annotated unions; mypy does not yet accept this TypeForm.
 _planner: TypeAdapter[PlanTask | TaskExhausted] = TypeAdapter(PlannerDecision)  # type: ignore[arg-type]
@@ -110,6 +112,7 @@ class GraphRunExecutor:
         self._store = evidence_store
         self._matcher = flag_matcher
         self._running = False
+        self._broken = False
 
     async def execute(self, state: RunState) -> RunOutcome:
         _, outcome = await self._run(state)
@@ -123,17 +126,30 @@ class GraphRunExecutor:
         state = RunState.model_validate(state.model_dump())
         if state != RunState(run_id=state.run_id, config=state.config):
             raise ValueError("graph requires fresh initialized state")
+        if self._broken:
+            raise SupervisionError("executor_unusable")
         if self._running:
             raise ValueError("graph executor is already running")
         self._running = True
         controller = _Controller(
-            self._planner, self._workers, self._tool, self._store, self._matcher
+            self._planner,
+            self._workers,
+            self._tool,
+            self._store,
+            self._matcher,
+            state.config.deployment.limits,
         )
         try:
             return await controller.run(state)
+        except SupervisionError:
+            self._broken = True
+            raise
         finally:
             try:
                 await controller.close()
+            except SupervisionError:
+                self._broken = True
+                raise
             finally:
                 self._running = False
 
@@ -146,6 +162,7 @@ class _Controller:
         tool: ToolPort,
         store: EvidenceStore | None,
         matcher: FlagMatcher | None,
+        limits: Limits,
     ) -> None:
         self.planner = planner
         self.workers = workers
@@ -153,11 +170,12 @@ class _Controller:
         self.store = store
         self.matcher = matcher
         self.closed = False
+        self.supervisor = Supervisor(limits, tool, matcher)
 
     async def close(self) -> None:
         if not self.closed:
             self.closed = True
-            await self.tool.close()
+            await self.supervisor.close()
 
     async def run(self, state: RunState) -> tuple[RunState, RunOutcome]:
         graph = StateGraph(_GraphState)
@@ -207,6 +225,9 @@ class _Controller:
     async def guard(self, data: _GraphState) -> _GraphState:
         state = _event(data["snapshot"], "guard", next_stage=data["next_stage"])
         signals = {data["signal"]}
+        if self.supervisor.expired:
+            self.supervisor.abort()
+            signals.add(TerminationReason.DEADLINE_EXCEEDED)
         if state.flag_matches:
             signals.add(TerminationReason.FLAG_FOUND)
         if state.requests_started >= state.config.deployment.limits.target_requests_per_run:
@@ -220,14 +241,17 @@ class _Controller:
             (reason for reason in TerminationReason if reason in signals), None
         )
         if reason is not None:
+            self.supervisor.abort()
             state = _commit(state, termination_reason=reason)
         return {**data, "snapshot": state}
 
-    @staticmethod
-    def start(data: _GraphState, stage: Stage) -> tuple[RunState, str]:
+    def start(self, data: _GraphState, stage: Stage) -> tuple[RunState, str]:
         state = data["snapshot"]
         if state.termination_reason or state.iterations_used >= state.config.inputs.max_iterations:
             raise RuntimeError("counted node started without guard approval")
+        if self.supervisor.expired:
+            self.supervisor.abort()
+            raise OperationExpired("run_deadline", TerminationReason.DEADLINE_EXCEEDED)
         state = _commit(state, iterations_used=state.iterations_used + 1)
         invocation = f"invocation-{state.iterations_used}"
         return _event(state, "invocation_start", node=stage, invocation_id=invocation), invocation
@@ -241,17 +265,37 @@ class _Controller:
         }
 
     @staticmethod
-    def failure(data: _GraphState, state: RunState, stage: Stage, *, invalid: bool) -> _GraphState:
-        code = "invalid_output" if invalid else "adapter_failed"
+    def failure(
+        data: _GraphState,
+        state: RunState,
+        stage: Stage,
+        *,
+        invalid: bool,
+        expired: OperationExpired | None = None,
+    ) -> _GraphState:
+        code = expired.code if expired else "invalid_output" if invalid else "adapter_failed"
         state = _event(state, "error", node=stage, code=code)
         if state.active_task_id:
             state = _task_update(
-                state, status=TaskStatus.REJECTED if invalid else TaskStatus.FAILED, error_code=code
+                state,
+                status=(
+                    TaskStatus.INTERRUPTED
+                    if expired and expired.reason == TerminationReason.DEADLINE_EXCEEDED
+                    else TaskStatus.REJECTED
+                    if invalid
+                    else TaskStatus.FAILED
+                ),
+                error_code=code,
+                interruption_reason=expired.reason.value
+                if expired and expired.reason == TerminationReason.DEADLINE_EXCEEDED
+                else None,
             )
         ended = _Controller.end(data, state, stage, stage)
         return {
             **ended,
-            "signal": TerminationReason.INVALID_OUTPUT
+            "signal": expired.reason
+            if expired
+            else TerminationReason.INVALID_OUTPUT
             if invalid
             else TerminationReason.FATAL_ERROR,
         }
@@ -310,7 +354,11 @@ class _Controller:
             timeout_seconds=state.config.deployment.limits.model_call_seconds,
             max_output_tokens=state.config.deployment.limits.model_output_tokens,
         )
-        response = await model.invoke(request.model_copy(deep=True))
+        response = await self.supervisor.invoke(
+            lambda: model.invoke(request.model_copy(deep=True)),
+            state.config.deployment.limits.model_call_seconds,
+            "model_timeout",
+        )
         reply = MessageRecord(
             message_id=f"{invocation}-output",
             role="assistant",
@@ -323,9 +371,16 @@ class _Controller:
         return _commit(state, messages=(*state.messages, *messages, reply)), response.content
 
     async def plan(self, data: _GraphState) -> _GraphState:
-        state, invocation = self.start(data, "planner")
+        try:
+            state, invocation = self.start(data, "planner")
+        except OperationExpired:
+            return {**data, "signal": TerminationReason.DEADLINE_EXCEEDED}
         try:
             state, output = await self.model(state, "planner", invocation, self.planner)
+        except SupervisionError:
+            raise
+        except OperationExpired as error:
+            return self.failure(data, state, "planner", invalid=False, expired=error)
         except Exception:
             return self.failure(data, state, "planner", invalid=False)
         try:
@@ -365,12 +420,19 @@ class _Controller:
         return self.end(data, state, "planner", "worker_prepare")
 
     async def prepare(self, data: _GraphState) -> _GraphState:
-        state, invocation = self.start(data, "worker_prepare")
+        try:
+            state, invocation = self.start(data, "worker_prepare")
+        except OperationExpired:
+            return {**data, "signal": TerminationReason.DEADLINE_EXCEEDED}
         task = _active(state)
         try:
             state, output = await self.model(
                 state, "worker_prepare", invocation, self.workers[task.proposal.worker]
             )
+        except SupervisionError:
+            raise
+        except OperationExpired as error:
+            return self.failure(data, state, "worker_prepare", invalid=False, expired=error)
         except Exception:
             return self.failure(data, state, "worker_prepare", invalid=False)
         try:
@@ -384,7 +446,10 @@ class _Controller:
         return self.end(data, state, "worker_prepare", "tool")
 
     async def execute_tool(self, data: _GraphState) -> _GraphState:
-        state, invocation = self.start(data, "tool")
+        try:
+            state, invocation = self.start(data, "tool")
+        except OperationExpired:
+            return {**data, "signal": TerminationReason.DEADLINE_EXCEEDED}
         state = _task_update(state, status=TaskStatus.EXECUTING)
         task = _active(state)
         assert task.tool_specification is not None
@@ -394,12 +459,21 @@ class _Controller:
             specification=task.tool_specification,
             timeout_seconds=state.config.deployment.limits.tool_call_seconds,
         )
-        collector = CaptureCollector(state, invocation, self.store, self.matcher)
+        collector = CaptureCollector(state, invocation, self.store, self.matcher, self.supervisor)
         signals: set[TerminationReason] = set()
         errors: list[str] = []
         result: ToolResult | None = None
         try:
-            raw = await self.tool.execute(execution.model_copy(deep=True), capture=collector)
+            raw = await self.supervisor.invoke(
+                lambda: self.tool.execute(execution.model_copy(deep=True), capture=collector),
+                state.config.deployment.limits.tool_call_seconds,
+                "tool_timeout",
+            )
+        except SupervisionError:
+            raise
+        except OperationExpired as error:
+            signals.add(error.reason)
+            errors.append(error.code)
         except ToolTimeoutError:
             signals.add(TerminationReason.FATAL_ERROR)
             errors.append("tool_timeout")
@@ -432,7 +506,11 @@ class _Controller:
                 signals.add(TerminationReason.INVALID_OUTPUT)
                 errors.append("invalid_output")
         # Settlement runs for successful, partial-error, and interrupted tool invocations.
-        collector.settle(state)
+        await collector.settle(state)
+        if collector.deadline_exceeded:
+            signals.add(TerminationReason.DEADLINE_EXCEEDED)
+        if collector.request_limit:
+            signals.add(TerminationReason.REQUEST_LIMIT)
         state = _commit(
             state,
             request_records=(*state.request_records, *collector.requests),
@@ -440,6 +518,8 @@ class _Controller:
             evidence_index=(*state.evidence_index, *(item.metadata for item in collector.evidence)),
             flag_matches=(*state.flag_matches, *collector.matches),
         )
+        if collector.matching_incomplete:
+            state = _event(state, "matching_incomplete", invocation_id=invocation)
         for request in collector.requests:
             state = _event(state, "request_started", request_id=request.request_id)
         for evidence in collector.evidence:
@@ -475,12 +555,19 @@ class _Controller:
         }
 
     async def interpret(self, data: _GraphState) -> _GraphState:
-        state, invocation = self.start(data, "worker_interpret")
+        try:
+            state, invocation = self.start(data, "worker_interpret")
+        except OperationExpired:
+            return {**data, "signal": TerminationReason.DEADLINE_EXCEEDED}
         task = _active(state)
         try:
             state, output = await self.model(
                 state, "worker_interpret", invocation, self.workers[task.proposal.worker]
             )
+        except SupervisionError:
+            raise
+        except OperationExpired as error:
+            return self.failure(data, state, "worker_interpret", invalid=False, expired=error)
         except Exception:
             return self.failure(data, state, "worker_interpret", invalid=False)
         try:
@@ -509,6 +596,8 @@ class _Controller:
         # Close before local reporting. Cleanup failures cannot look like normal completion.
         try:
             await self.close()
+        except SupervisionError:
+            raise
         except Exception:
             state = _event(state, "error", node="cleanup", code="cleanup_failed")
             raise RuntimeError("cleanup_failed") from None

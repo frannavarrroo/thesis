@@ -103,12 +103,15 @@ class CapturingTool:
             if isinstance(action, Exception):
                 raise action
             if isinstance(action, RequestRecord):
-                capture.record_request(action)
+                await capture.dispatch_request(action, _dispatch)
             elif isinstance(action, EvidenceWrite):
                 capture.append_evidence(action)
             else:
                 action(capture)
         return self.result
+
+    def abort(self) -> None:
+        pass
 
     async def close(self) -> None:
         self.close_calls += 1
@@ -435,7 +438,7 @@ def test_successful_capture_continues_to_interpretation(deployment_file: Path) -
     assert tool.close_calls == 1
     assert tool.sink is not None
     with pytest.raises(CaptureError, match="capture_closed"):
-        tool.sink.record_request(request("late"))
+        asyncio.run(tool.sink.dispatch_request(request("late"), _dispatch))
     assert terminal.requests_started == 1
 
 
@@ -578,3 +581,7 @@ def test_uncaptured_evidence_reference_cannot_be_committed(deployment_file: Path
     assert terminal.tasks[0].tool_result is None
     assert terminal.tasks[0].status == TaskStatus.INTERRUPTED
     assert len(terminal.evidence_index) == 1
+
+
+async def _dispatch() -> None:
+    pass

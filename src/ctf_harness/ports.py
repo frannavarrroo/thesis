@@ -3,7 +3,8 @@
 These contracts grant no network, filesystem, or execution capabilities by themselves.
 """
 
-from typing import Literal, Protocol
+from collections.abc import Awaitable, Callable
+from typing import Literal, Protocol, TypeVar
 
 from pydantic import JsonValue
 
@@ -16,6 +17,8 @@ from ctf_harness.contracts.evidence import (
     RequestRecord,
 )
 from ctf_harness.contracts.tasks import ToolResult, ToolSpecification
+
+T = TypeVar("T")
 
 
 class ModelRequest(Record):
@@ -48,6 +51,8 @@ class ToolPort(Protocol):
         self, execution: ToolExecution, *, capture: "ToolCapturePort"
     ) -> ToolResult: ...
 
+    def abort(self) -> None: ...
+
     async def close(self) -> None: ...
 
 
@@ -57,19 +62,23 @@ class EvidenceWrite(Record):
 
 
 class ToolCapturePort(Protocol):
-    def record_request(self, request: RequestRecord) -> None: ...
+    async def dispatch_request(
+        self, request: RequestRecord, dispatch: Callable[[], Awaitable[T]]
+    ) -> T: ...
 
     def append_evidence(self, evidence: EvidenceWrite) -> None: ...
 
 
 class FlagMatcher(Protocol):
-    def match(
+    def abort(self) -> None: ...
+
+    async def match(
         self, evidence: EvidenceWrite, *, pattern: str, timeout_seconds: float
     ) -> tuple[FlagMatch, ...]: ...
 
 
 class ToolTimeoutError(TimeoutError):
-    """Trusted transport signal; enforcement belongs to the future supervisor."""
+    """Trusted transport timeout signal; the supervisor also enforces the deadline."""
 
 
 class RunDeadlineError(TimeoutError):

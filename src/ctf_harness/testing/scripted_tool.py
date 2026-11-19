@@ -23,5 +23,8 @@ class ScriptedTool:
             raise RuntimeError("scripted tool responses exhausted")
         return self._responses.popleft().model_copy(deep=True)
 
+    def abort(self) -> None:
+        pass
+
     async def close(self) -> None:
         self.close_calls += 1

@@ -15,7 +15,8 @@ an unavailable-runtime mock. Live adapters and target tools remain deferred.
 | `cli` | Local metadata, configuration inspection, and three-input noninteractive run command. |
 | `preflight` | IN-02 run entry validation with a bounded, isolated stdlib regex worker. |
 | `graph` | Offline LangGraph executor, controller-owned routing, one-task lifecycle, capture commits and execution trace. |
-| `capture` | Invocation-local capture validation, persistence and grounded-match checks before guards. |
+| `capture` | Invocation-local dispatch gating, capture validation, persistence and grounded-match checks before guards. |
+| `supervisor` | Monotonic operation/run deadlines, shared request gate, immediate abort and bounded cancellation/cleanup. |
 | `runtime` | Injectable async `RunExecutor`, minimal terminal `RunOutcome`, and explicit unavailable-runtime mock. |
 
 Pydantic records reject unknown fields and freeze attributes. Collections use tuples
@@ -28,7 +29,7 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 
 | Module boundary | Planned responsibility |
 | --- | --- |
-| Controller extensions | Complete stop signals, cross-state references and cancellation supervision. |
+| Controller extensions | Complete live policy signals and cross-state references; offline async supervision exists. |
 | Planner/workers | LangChain-backed typed proposals and prepare/interpret stages. |
 | Policy | Deterministically approve templates, scope, fingerprints, retries, and budgets. |
 | Transport/runtime | Guard every target request; isolate provider traffic; manage sessions and cancellation. |
@@ -85,7 +86,8 @@ outputs select `invalid_output`; adapter exceptions and tool error results selec
 `fatal_error`. Guards select available signals in AR-05 order, including the iteration
 budget before task exhaustion, and preserve the chosen reason. Request counts and
 flag captures now come from the commit path below; trusted timeout signals are
-supported. Deadline enforcement, policy signals and request reservation remain deferred. The graph
+supported. Async deadlines and dispatch reservations are supervised; live policy
+signals remain deferred. The graph
 recursion limit is derived from the iteration budget with room for guards/report.
 
 Tasks progress from planned through prepared/executing to completed; report closes
@@ -107,7 +109,9 @@ remain deferred.
 ## Capture commits (AR-06)
 
 `ToolPort.execute(execution, *, capture)` receives an invocation-local capture sink
-outside serialized state. `record_request` accepts a typed started-request record;
+outside serialized state. `dispatch_request(record, dispatch_callback)` reserves a
+run-wide budget unit and records the start before awaiting the trusted async dispatch
+callback. Each redirect/subrequest must enter this gate independently.
 `append_evidence` accepts bytes plus metadata. The collector validates ownership,
 run-local ID uniqueness, byte length and content hash, persists bytes, and retains
 accepted items independently of the tool result. Capture validation/store failures
@@ -119,17 +123,18 @@ Eligible retained response bodies and DOM text are passed in capture order to th
 injected trusted matcher, with the configured pattern and regex budget. Returned
 matches are ordered by character offset and validated against stored decoded text,
 with nonempty spans and exact text. Matching failure retains earlier valid matches.
-This grounds supplied matches but does not implement a regex engine or enforce its
-budget. Flag text preserves whitespace. Network records and nontext bodies are not
+This grounds supplied matches but does not implement a regex engine. Matching is
+awaitable and supervised with its own deadline plus the run deadline. Flag text preserves whitespace. Network records and nontext bodies are not
 searched. Evidence encoding is used when supplied, otherwise UTF-8, with replacement
 of invalid bytes; complete live decoding/capture behavior remains deferred.
 
 Accepted requests, evidence metadata and matches commit before the tool's following
 guard, with explicit execution events. `requests_started` increases once per accepted
-request record. The guard recognizes request exhaustion; transport-side reservation
-is still deferred. `ToolTimeoutError` selects fatal error, `RunDeadlineError` selects
+request record. The dispatch gate reserves before starting a callback, rejects
+excess starts, and shares counts across tool calls. The guard recognizes exhaustion. `ToolTimeoutError` selects fatal error, `RunDeadlineError` selects
 run deadline, and `RequestLimitError` selects request exhaustion. These signals come
-from trusted adapters/doubles after settlement; no supervisor is implemented here.
+from trusted adapters/doubles after settlement; independent real timers also produce
+these conditions through the supervisor.
 Flag matches outrank these errors according to AR-05.
 
 An exception may produce a controller-recorded partial `ToolResult` containing
@@ -140,7 +145,47 @@ records the selected interruption reason. The minimal outcome includes task,
 evidence, request and match ledgers. Bytes remain in the injected `EvidenceStore`;
 `InMemoryEvidenceStore` is an offline, run-scoped double. Persistent files and full
 report rendering remain deferred. `ScriptedFlagMatcher` only returns configured
-matches; offline AR-06 acceptance does not establish FL-01/02 or AR-07 acceptance.
+matches; offline AR-06 acceptance does not establish full FL-01/02 acceptance.
+
+## Async supervision (AR-07)
+
+A `Supervisor` is created when the executor accepts initialized state. One monotonic
+absolute run deadline covers graph execution and capture settlement. Operation
+budgets independently cap planner/worker models, tools and the async matcher.
+Guards and counted-start checks also reject run expiry. Reporting/cleanup after a
+selected stop use a separate, shared cancellation-grace deadline. A selected reason
+is immutable during cleanup, including when the run deadline passes after selection.
+
+Supervised work runs as an asyncio task raced with the effective deadline using
+bounded `asyncio.wait` calls. Timeout immediately closes the run-wide dispatch gate,
+calls synchronous `ToolPort.abort()` and `FlagMatcher.abort()`, then cancels the
+active task. Abort is independent of coroutine cancellation. A stalled task must
+settle after abort before a guard/report can proceed. Cancellation gets at most
+half the remaining grace; cleanup and report entry share what remains. Normal
+termination also aborts transport in the selecting guard, before report entry.
+Async `close()` is attempted once with a bounded wait and cancellation; it must
+release remaining handles on cancellation. Abort and settlement failures are
+sanitized execution errors and poison the executor against reuse. No completion
+outcome is emitted for a broken abort/settlement contract.
+
+Target dispatch requires `capture.dispatch_request`. Validation and budget
+reservation occur without a scheduling point before invoking the callback. Each
+redirect or concurrent browser subrequest requires a fresh unique request record;
+all tools share the same budget. Over-budget callbacks are never invoked. Accepted
+requests may finish within their deadlines; the tool must settle before its guard.
+The counter represents admitted starts at the trusted dispatch boundary. This gate
+does not itself implement live transport interception or origin/template policy.
+
+AR-06 commits accepted captures and completed matches after real cancellation.
+No matching starts once shutdown begins; interrupted matching records
+`matching_incomplete`, while earlier grounded matches retain their precedence.
+Actual regex execution remains deferred: the async matcher contract and hanging
+doubles establish timer behavior only. IN-02's separate subprocess preflight stays
+unchanged. All adapters, controller callbacks and local stores must be nonblocking;
+CPU-bound or abort-resistant code requires process isolation. Asyncio timers do not
+provide a hard real-time bound against blocking code or scheduler delays. A violating
+pending task can still prevent event-loop shutdown, even though target abort is
+independent. Offline tests release such deliberate violations after asserting failure.
 
 ## Intended full runtime flow
 
@@ -176,8 +221,8 @@ recursion limit is separate from the explicitly defined node-start counter.
   resources to task context without exposing credentials to prompts.
 
 The graph enforces its own one-task lifecycle, legal routing and iteration budget.
-Complete cross-state references, request-budget reservation, deduplication, claim
-support, matching timeouts, and secret-safe prompt projection remain deferred.
+Complete cross-state references, live dispatch interception, deduplication, claim
+support, real regex matching, and secret-safe prompt projection remain deferred.
 Schema validation alone does not establish those properties.
 
 ## Manifest semantics

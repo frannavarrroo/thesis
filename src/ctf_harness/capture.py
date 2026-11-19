@@ -1,10 +1,16 @@
 """Invocation-local AR-06 capture collector; no target dispatch or regex engine."""
 
 import hashlib
+from collections.abc import Awaitable, Callable
+from functools import partial
+from typing import Never, TypeVar
 
 from ctf_harness.contracts.evidence import EvidenceReference, FlagMatch, RequestRecord
 from ctf_harness.contracts.run import RunState
-from ctf_harness.ports import EvidenceStore, EvidenceWrite, FlagMatcher
+from ctf_harness.ports import EvidenceStore, EvidenceWrite, FlagMatcher, RequestLimitError
+from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
+
+T = TypeVar("T")
 
 
 class CaptureError(ValueError):
@@ -22,11 +28,16 @@ class CaptureCollector:
         invocation_id: str,
         store: EvidenceStore | None,
         matcher: FlagMatcher | None,
+        supervisor: Supervisor,
     ) -> None:
         self.task_id = state.active_task_id
         self.invocation_id = invocation_id
         self.store = store
         self.matcher = matcher
+        self.supervisor = supervisor
+        self.matching_incomplete = False
+        self.deadline_exceeded = False
+        self.request_limit = False
         self.requests: list[RequestRecord] = []
         self.evidence: list[EvidenceWrite] = []
         self.matches: list[FlagMatch] = []
@@ -35,7 +46,7 @@ class CaptureCollector:
         self.evidence_ids = {item.evidence_id for item in state.evidence_index}
         self.sealed = False
 
-    def reject(self, code: str) -> None:
+    def reject(self, code: str) -> Never:
         self.errors.append(code)
         raise CaptureError(code)
 
@@ -45,17 +56,24 @@ class CaptureCollector:
         if task_id != self.task_id or invocation_id != self.invocation_id:
             self.reject("capture_owner_mismatch")
 
-    def record_request(self, request: RequestRecord) -> None:
+    async def dispatch_request(
+        self, request: RequestRecord, dispatch: Callable[[], Awaitable[T]]
+    ) -> T:
         try:
             record = RequestRecord.model_validate(request.model_dump())
         except (ValueError, AttributeError):
             self.reject("invalid_request_record")
-            return
         self.check_owner(record.task_id, record.invocation_id)
         if record.request_id in self.request_ids:
             self.reject("duplicate_request_id")
+        self.supervisor.check_dispatch()
+        if self.supervisor.requests >= self.supervisor.limits.target_requests_per_run:
+            self.request_limit = True
+            raise RequestLimitError()
+        self.supervisor.requests += 1
         self.request_ids.add(record.request_id)
         self.requests.append(record)
+        return await dispatch()
 
     def append_evidence(self, evidence: EvidenceWrite) -> None:
         try:
@@ -81,7 +99,7 @@ class CaptureCollector:
         self.evidence_ids.add(metadata.evidence_id)
         self.evidence.append(item)
 
-    def settle(self, state: RunState) -> None:
+    async def settle(self, state: RunState) -> None:
         """Seal callbacks and match accepted captures, retaining earlier valid matches."""
         self.sealed = True
         if not self.evidence:
@@ -89,6 +107,10 @@ class CaptureCollector:
         assert self.store is not None and self.matcher is not None
         textual = state.config.deployment.capture.textual_media_types
         for item in self.evidence:
+            if self.supervisor.expired or self.supervisor.grace_deadline is not None:
+                self.matching_incomplete = True
+                self.deadline_exceeded = self.supervisor.expired
+                break
             metadata = item.metadata
             media_type = metadata.media_type.partition(";")[0].strip().lower()
             if metadata.kind != "dom_text" and not (
@@ -100,10 +122,15 @@ class CaptureCollector:
                 if stored != item.content:
                     raise ValueError("stored evidence differs")
                 text = decoded(item)
-                matches = self.matcher.match(
-                    item.model_copy(deep=True),
-                    pattern=state.config.inputs.flag_regex,
-                    timeout_seconds=state.config.deployment.limits.regex_seconds,
+                matches: tuple[FlagMatch, ...] = await self.supervisor.invoke(
+                    partial(
+                        self.matcher.match,
+                        item.model_copy(deep=True),
+                        pattern=state.config.inputs.flag_regex,
+                        timeout_seconds=state.config.deployment.limits.regex_seconds,
+                    ),
+                    state.config.deployment.limits.regex_seconds,
+                    "regex_timeout",
                 )
                 for raw in sorted(matches, key=lambda match: match.start):
                     match = FlagMatch.model_validate(raw.model_dump())
@@ -115,6 +142,15 @@ class CaptureCollector:
                     ):
                         raise ValueError("ungrounded match")
                     self.matches.append(match)
+            except SupervisionError:
+                raise
+            except OperationExpired as error:
+                self.matching_incomplete = True
+                if error.code == "run_deadline":
+                    self.deadline_exceeded = True
+                else:
+                    self.errors.append(error.code)
+                break
             except TimeoutError:
                 self.errors.append("regex_timeout")
             except Exception:

@@ -40,7 +40,10 @@ class ScriptedFlagMatcher:
         self.responses = dict(responses or {})
         self.calls: list[tuple[EvidenceWrite, str, float]] = []
 
-    def match(
+    def abort(self) -> None:
+        pass
+
+    async def match(
         self, evidence: EvidenceWrite, *, pattern: str, timeout_seconds: float
     ) -> tuple[FlagMatch, ...]:
         self.calls.append((evidence.model_copy(deep=True), pattern, timeout_seconds))

@@ -137,9 +137,9 @@ labeled `mock`. Offline runs disable ambient tracing and external callbacks.
 
 Pass this executor to `main(arguments, executor=executor)` to exercise the CLI with
 scripted responses. The default CLI behavior remains unchanged. This graph has no
-live-target authorization: use offline adapters. It does not yet enforce deadlines,
-request reservation before dispatch, manifest policy, or bounded prompt projection.
-It counts reported started requests and checks their budget after tool settlement.
+live-target authorization: use offline adapters. It enforces async operation/run
+deadlines and request reservation through the capture gate. Manifest policy and
+bounded prompt projection remain deferred.
 Task fingerprint hashes are provisional proposal/context identifiers, not ST-08
 canonical action fingerprints. The report event and minimal outcome do not implement
 RP-01/RP-02 report files or evidence artifacts.
@@ -147,8 +147,10 @@ RP-01/RP-02 report files or evidence artifacts.
 ## Tool capture and interrupted runs (AR-06)
 
 Tools implement `execute(execution, *, capture)` and may call
-`capture.record_request(RequestRecord(...))` when a request starts and
-`capture.append_evidence(EvidenceWrite(...))` as bytes become available. IDs must be
+`await capture.dispatch_request(RequestRecord(...), dispatch_callback)` to start each
+request, and `capture.append_evidence(EvidenceWrite(...))` as bytes become available.
+The dispatch callback is a trusted async adapter operation; it runs only after a
+request unit is reserved. Redirects and browser subrequests each need their own call. IDs must be
 unique within the run and identify the current task/invocation. Captures live outside
 the tool return value, so a later exception or invalid result cannot erase them.
 The sink validates ownership, lengths and SHA-256 hashes, then persists bytes before
@@ -171,14 +173,53 @@ retained evidence and errors, and no fabricated worker assessment.
 
 Trusted offline transports can raise `ToolTimeoutError`, `RunDeadlineError`, or
 `RequestLimitError` from `ctf_harness.ports` after recording partial captures. These
-signal interfaces do not implement timeouts, cancellation supervision, or request
-reservation; those remain AR-07 work. Generic tool errors also retain accepted captures.
+signal interfaces remain available, and the AR-07 supervisor also enforces real
+timers and dispatch reservations. Generic tool errors retain accepted captures.
 
 Both terminal state and minimal `RunOutcome` include `tasks`, `evidence_index`,
 `request_records`, and `flag_matches`. Evidence bytes remain readable from the
 injected store. This additive output change keeps schema version `1`; it does not
 produce RP-01/RP-02 report files or disk artifacts. `tests/unit/test_capture.py`
 verifies the commit ordering and interruption behavior with offline doubles.
+
+## Deadline supervision and dispatch budgets (AR-07)
+
+A per-run supervisor uses monotonic time to enforce `model_call_seconds`,
+`tool_call_seconds`, `regex_seconds`, and `run_seconds`. The run timer starts when
+initialized state is accepted; IN-02 preflight is separate. Each async operation is
+raced against its own deadline and the remaining run time. Model/tool/matcher
+operation expiry selects `fatal_error` with a distinct timeout code; run expiry
+selects `deadline_exceeded`. Late results are discarded.
+
+Tools now require synchronous, idempotent `abort()`, which immediately disables
+target dispatch and closes active transport without waiting for cancellation.
+Their async `close()` releases remaining resources and must finish cleanup when
+cancelled. `FlagMatcher.match` is async and matchers also require `abort()` for
+owned resources. Model invocations must settle when cancelled. All adapters and
+local evidence-store operations must remain nonblocking. Timers cannot preempt
+code blocking the event loop; such implementations require process isolation.
+
+On timeout, the supervisor closes the shared request gate, aborts transport and
+matcher resources, and cancels active work. Cancellation and final cleanup share
+one `cancellation_grace_seconds` deadline, with time reserved for entering reporting.
+A stalled cancellation path must settle after abort. If it does not, or if abort
+fails, execution raises a sanitized `SupervisionError` and the executor cannot be
+reused. Arbitrary code that ignores both abort and cancellation can still prevent
+Python event-loop shutdown; the async adapter contract excludes that behavior.
+
+All request callbacks share one run-wide budget, reserved before dispatch. Requests
+already admitted may settle within their deadlines; no extra redirect/subrequest
+can start after exhaustion. Accepted captures survive real timer expiry. After
+shutdown begins, no new matching is started: retained but unprocessed captures are
+marked with `matching_incomplete` in the trace. Previously completed flag matches
+remain available for stop precedence. The selected termination reason remains
+immutable while aborted resources close, even if the run deadline passes then.
+
+These guarantees are tested with instrumented offline adapters, including hanging
+calls, overlapping browser subrequests, redirects, stalled cancellation, and a
+separate interpreter shutdown test. A real regex engine, live transport enforcement,
+and disk reports remain deferred. The scripted matcher never executes a regex.
+Timing assertions allow scheduler overhead; this is not a hard real-time runtime.
 
 ## Dependencies and optional browser installation
 
