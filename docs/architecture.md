@@ -222,8 +222,10 @@ The relay explicitly follows every server redirect before fulfilling the final
 response at the original browser URL. It deliberately does not preserve native final
 URL, relative-base resolution, or browser redirect metadata. Cookie/session continuity
 between browser calls is not implemented. Other local blank-document bootstrap is
-internal, not a dispatched target request. Full SC-02 sandbox/capability isolation,
-SC-04 template approval and ST-07 shared sessions remain deferred. This component
+internal, not a dispatched target request. The browser worker runs under Bubblewrap with private user, network, PID and mount
+namespaces, a cleared environment, read-only runtime mounts and private scratch.
+The parent relay retains the scoped sockets. SC-02 live provider-route acceptance,
+SC-04 template approval and ST-07 shared sessions remain pending. This component
 does not certify read-only actions at a registered origin.
 
 Offline tests retain their socket restrictions. Explicit marked integration tests

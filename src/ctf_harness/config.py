@@ -15,7 +15,7 @@ from ctf_harness.contracts.base import (
     Record,
     Sha256,
 )
-from ctf_harness.contracts.labs import ComponentCatalogue, LabManifest
+from ctf_harness.contracts.labs import ComponentCatalogue, ComponentEntry, LabManifest
 
 
 class Limits(Record):
@@ -96,6 +96,18 @@ class InspectionResult(Record):
     catalogue: ComponentCatalogue
     live_execution_available: Literal[False] = False
     notices: tuple[str, ...]
+
+    @property
+    def catalogue_sha256(self) -> str:
+        # Inspection appends the catalogue identity after the deployment and manifests.
+        return self.files[-1].sha256
+
+    def lookup_component(self, component_id: str) -> ComponentEntry | None:
+        """Resolve an ID against the inspected local catalogue snapshot only."""
+        return next(
+            (entry for entry in self.catalogue.entries if entry.component_id == component_id),
+            None,
+        )
 
 
 def configuration_path() -> Path:

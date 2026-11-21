@@ -268,7 +268,7 @@ PLAYWRIGHT_BROWSERS_PATH=/tmp/ctf-harness-browsers sh scripts/check-integration.
 ```
 
 Use the same browser-path setting for setup and execution. The integration suite
-requires Linux, Chromium's OS libraries, and `openssl` for an ephemeral loopback TLS
+requires Linux with Bubblewrap and usable user/network namespaces, Chromium's OS libraries, and `openssl` for an ephemeral loopback TLS
 certificate. Missing Chromium is a setup failure, not a skipped acceptance test;
 older cached revisions are never substituted. Integration cases cover each SC-01
 request source, redirect chains, prohibited features, denial reporting and teardown.

@@ -1,6 +1,6 @@
 """Explicit live tool composition for registered, authorized test fixtures."""
 
-from ctf_harness.contracts.tasks import HTTPRequest, ToolResult
+from ctf_harness.contracts.tasks import BrowserAction, HTTPRequest, ToolResult
 from ctf_harness.ports import ToolCapturePort, ToolExecution
 from ctf_harness.transports.browser import ScopedBrowserTransport
 from ctf_harness.transports.http import ScopedHTTPTransport
@@ -12,7 +12,15 @@ class ScopedTool:
         self.browser = ScopedBrowserTransport(http, action_limit=browser_action_limit)
 
     async def execute(self, execution: ToolExecution, *, capture: ToolCapturePort) -> ToolResult:
-        adapter = self.http if isinstance(execution.specification, HTTPRequest) else self.browser
+        spec = execution.specification
+        if isinstance(spec, HTTPRequest):
+            adapter: ScopedHTTPTransport | ScopedBrowserTransport = self.http
+            HTTPRequest.model_validate(spec.model_dump())
+        elif isinstance(spec, BrowserAction):
+            adapter = self.browser
+            BrowserAction.model_validate(spec.model_dump())
+        else:
+            raise ValueError("unsupported tool operation")
         return await adapter.execute(execution, capture=capture)
 
     def abort(self) -> None:

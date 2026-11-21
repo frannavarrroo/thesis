@@ -178,6 +178,7 @@ async def run(config: dict[str, Any]) -> None:
 
 
 def main() -> None:
+    print("sc02-worker-ready", flush=True)
     config = json.loads(sys.stdin.buffer.readline())
     try:
         asyncio.run(run(config))

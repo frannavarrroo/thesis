@@ -6,9 +6,7 @@ import hashlib
 import json
 import os
 import signal
-import sys
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from ctf_harness.contracts.evidence import EvidenceMetadata, RequestAttempt
@@ -16,6 +14,7 @@ from ctf_harness.contracts.tasks import BrowserAction, ToolResult
 from ctf_harness.ports import EvidenceWrite, ToolCapturePort, ToolExecution
 from ctf_harness.scope import PolicyViolation, scoped_url
 from ctf_harness.transports.http import ScopedHTTPTransport
+from ctf_harness.transports.isolation import browser_command
 
 
 class ScopedBrowserTransport:
@@ -68,9 +67,8 @@ class ScopedBrowserTransport:
         if self._closed or self._process is not None:
             raise RuntimeError("browser_unavailable")
         process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-u",
-            str(Path(__file__).with_name("_browser_worker.py")),
+            *browser_command(),
+            env={},
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -88,8 +86,6 @@ class ScopedBrowserTransport:
             "timeout_ms": execution.timeout_seconds * 1000,
             "steps": [step.model_dump(mode="json") for step in spec.steps],
         }
-        stdin.write(json.dumps(config).encode() + b"\n")
-        await stdin.drain()
         errors: list[BaseException] = []
         completed = False
 
@@ -134,6 +130,10 @@ class ScopedBrowserTransport:
 
         try:
             async with asyncio.timeout(execution.timeout_seconds):
+                if await process.stdout.readline() != b"sc02-worker-ready\n":
+                    raise RuntimeError("browser_isolation_unavailable")
+                stdin.write(json.dumps(config).encode() + b"\n")
+                await stdin.drain()
                 while line := await process.stdout.readline():
                     message = json.loads(line)
                     if message["kind"] in {"request", "denial"}:
