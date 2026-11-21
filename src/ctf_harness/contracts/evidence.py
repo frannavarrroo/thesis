@@ -38,6 +38,8 @@ class PolicyDenial(Record):
     url: str
     source: Identifier
     reason: Identifier
+    template_id: Identifier | None = None
+    template_revision: Identifier | None = None
 
 
 class RequestRecord(Record):

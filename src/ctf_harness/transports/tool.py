@@ -7,6 +7,8 @@ from ctf_harness.transports.http import ScopedHTTPTransport
 
 
 class ScopedTool:
+    requires_template_authorization = True
+
     def __init__(self, http: ScopedHTTPTransport, *, browser_action_limit: int = 10) -> None:
         self.http = http
         self.browser = ScopedBrowserTransport(http, action_limit=browser_action_limit)

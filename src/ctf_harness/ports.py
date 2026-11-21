@@ -64,7 +64,12 @@ class EvidenceWrite(Record):
 
 class ToolCapturePort(Protocol):
     async def dispatch_request(
-        self, request: RequestRecord | RequestAttempt, dispatch: Callable[[], Awaitable[T]]
+        self,
+        request: RequestRecord | RequestAttempt,
+        dispatch: Callable[[], Awaitable[T]],
+        *,
+        headers: dict[str, str] | None = None,
+        body: bytes = b"",
     ) -> T: ...
 
     def deny_request(self, attempt: RequestAttempt, reason: str) -> Never: ...

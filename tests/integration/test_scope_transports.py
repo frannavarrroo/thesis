@@ -385,9 +385,59 @@ def test_browser_redirect_hops_use_the_relay(deployment_file: Path) -> None:
     asyncio.run(exercise())
 
 
-def test_live_graph_preserves_policy_denials_in_outcome(deployment_file: Path) -> None:
+@pytest.mark.parametrize(
+    "case",
+    [
+        "origin",
+        "missing",
+        "disabled",
+        "revision",
+        "value",
+        "method",
+        "write",
+        "allowed",
+        "redirect",
+        "browser",
+        "browser_subrequest",
+        "browser_step",
+    ],
+)
+def test_live_graph_template_authorization(deployment_file: Path, case: str) -> None:
     async def exercise() -> None:
         async with server() as allowed, server() as denied:
+            browser = case.startswith("browser")
+            lab_path = deployment_file.parent.parent / "manifests/labs/example.json"
+            manifest = json.loads(lab_path.read_text())
+            steps = [{"operation": "navigate", "value": allowed.origin + "/"}]
+            manifest["action_templates"] = (
+                []
+                if case == "missing"
+                else [
+                    {
+                        "template_id": "test",
+                        "revision": "1",
+                        "description": "Read fixture",
+                        "methods": ["GET"],
+                        "endpoint_paths": ["/"],
+                        "parameter_constraints": {},
+                        "browser_steps": [],
+                        "expected_side_effects": [],
+                        "review_reference": "synthetic fixture",
+                        "enabled": case != "disabled",
+                        "browser_sequence": steps if browser else [],
+                        "request_rules": [
+                            {"method": "GET", "path": "/", "query": {"view": ["summary"]}}
+                            if not browser
+                            else {"method": "GET", "path": "/"}
+                        ],
+                    }
+                ]
+            )
+            lab_path.write_text(json.dumps(manifest))
+            if case == "redirect":
+                allowed.routes["/?view=summary"] = (302, {"location": "/unlisted"}, b"")
+            if case == "browser_subrequest":
+                allowed.routes["/"] = (200, {"content-type": "text/html"}, b'<img src="/unlisted">')
             state = run_state(deployment_file, allowed.origin)
             proposal = {
                 "kind": "task",
@@ -395,10 +445,10 @@ def test_live_graph_preserves_policy_denials_in_outcome(deployment_file: Path) -
                 "transition_reason": "test",
                 "objective": "scope check",
                 "task": {
-                    "worker": "HTTPWorker",
+                    "worker": "BrowserWorker" if browser else "HTTPWorker",
                     "vulnerability_class": "reconnaissance",
                     "template_id": "test",
-                    "template_revision": "1",
+                    "template_revision": "2" if case == "revision" else "1",
                     "inputs": {},
                     "evidence_dependencies": [],
                 },
@@ -407,34 +457,79 @@ def test_live_graph_preserves_policy_denials_in_outcome(deployment_file: Path) -
                 "task_id": "task-1",
                 "tool": {
                     "kind": "http",
-                    "method": "GET",
-                    "url": denied.origin + "/never",
+                    "method": "POST" if case in {"method", "write"} else "GET",
+                    "url": (
+                        denied.origin + "/never"
+                        if case == "origin"
+                        else allowed.origin
+                        + (
+                            "/delete"
+                            if case == "write"
+                            else "/?view=other"
+                            if case == "value"
+                            else "/?view=summary"
+                        )
+                    ),
                     "headers": {},
                 },
             }
 
+            if browser:
+                prepared["tool"] = {
+                    "kind": "browser",
+                    "steps": steps if case != "browser_step" else [{"operation": "capture_text"}],
+                }
+
             def reply(value: object) -> ModelResponse:
                 return ModelResponse(content=json.dumps(value), model_id="stub", usage={})
 
-            planner = ScriptedModel([reply(proposal)])
-            worker = ScriptedModel([reply(prepared)])
+            planner = ScriptedModel(
+                [reply(proposal), reply({"kind": "task_exhausted", "reason": "done"})]
+            )
+            worker = ScriptedModel(
+                [
+                    reply(prepared),
+                    reply(
+                        {
+                            "task_id": "task-1",
+                            "assessment": "inconclusive",
+                            "evidence_ids": [],
+                            "explanation": "Fixture checked",
+                        }
+                    ),
+                ]
+            )
             graph = GraphRunExecutor(
                 planner=planner,
-                http_worker=worker,
-                browser_worker=ScriptedModel([]),
+                http_worker=ScriptedModel([]) if browser else worker,
+                browser_worker=worker if browser else ScriptedModel([]),
                 tool=ScopedTool(ScopedHTTPTransport(allowed.origin)),
                 evidence_store=InMemoryEvidenceStore(),
                 flag_matcher=ScriptedFlagMatcher(),
                 execution_mode="live",
             )
             outcome = await graph.execute(state)
-            assert outcome.termination_reason.value == "policy_violation"
             assert outcome.execution_mode == "live"
-            assert outcome.requests_started == 0 and not allowed.requests and not denied.requests
-            assert len(outcome.policy_denials) == 1
-            assert outcome.policy_denials[0].details["reason"] == "origin_not_allowed"
-            assert outcome.tasks[0].status.value == "interrupted"
-            assert len(planner.calls) == len(worker.calls) == 1
+            assert not denied.requests
+            if case in {"allowed", "browser"}:
+                assert outcome.termination_reason.value == "task_exhausted"
+                assert outcome.requests_started == len(allowed.requests) >= 1
+                assert not outcome.policy_denials
+            else:
+                assert outcome.termination_reason.value == "policy_violation"
+                assert outcome.requests_started == len(allowed.requests)
+                assert len(allowed.requests) == int(case in {"redirect", "browser_subrequest"})
+                assert len(outcome.evidence_index) == len(allowed.requests)
+                denial = outcome.policy_denials[0]
+                assert denial.details["template_id"] == "test"
+                assert denial.details["reason"] == {
+                    "origin": "origin_not_allowed",
+                    "missing": "template_not_enabled",
+                    "disabled": "template_not_enabled",
+                    "revision": "template_not_enabled",
+                    "browser_step": "template_browser_denied",
+                }.get(case, "template_request_denied")
+                assert len(worker.calls) == 1
 
     asyncio.run(exercise())
 

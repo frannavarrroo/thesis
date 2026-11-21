@@ -27,6 +27,8 @@ class HTTPResponse:
 
 
 class ScopedHTTPTransport:
+    requires_template_authorization = True
+
     def __init__(
         self,
         target_origin: str,
@@ -122,6 +124,8 @@ class ScopedHTTPTransport:
                     headers,
                     body,
                 ),
+                headers=headers,
+                body=body,
             )
             location = response.headers.get("location")
             if response.status not in {301, 302, 303, 307, 308} or location is None:

@@ -33,7 +33,7 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 | --- | --- |
 | Controller extensions | Complete live policy signals and cross-state references; offline async supervision exists. |
 | Planner/workers | LangChain-backed typed proposals and prepare/interpret stages. |
-| Policy extensions | Approve action templates, canonical fingerprints and retries; origin/method policy exists. |
+| Policy extensions | Canonical fingerprints and retries. |
 | Transport/runtime extensions | Provider isolation, shared sessions and full policy; scoped HTTP/Playwright transport exists. |
 | Evidence | Persistent artifacts and live capture; injected in-memory capture commits exist. |
 | Validation | Evaluate registered observables against captured evidence. |
@@ -100,8 +100,8 @@ Local report/termination events occur once, outside the iteration budget, after
 closing the tool. Cleanup is attempted exactly once even if execution fails; a
 cleanup exception propagates as a sanitized failure, without claiming completion.
 `ScriptedTool` performs no target traffic and does not capture evidence. Graph
-outcomes default to mock (explicit scoped-transport injection may select live), and ambient tracing/callbacks are disabled. Live transports may be explicitly injected for authorized fixtures; action-template
-policy and full capability isolation remain deferred.
+outcomes default to mock (explicit scoped-transport injection may select live), and ambient tracing/callbacks are disabled. Live transports may be explicitly injected for authorized fixtures. The live graph enforces action templates. Full capability
+isolation remains pending.
 
 Task context hashes cover immutable run configuration and action hashes cover
 planner proposals. They fill required fields provisionally, with no claim of ST-08
@@ -176,7 +176,7 @@ redirect or concurrent browser subrequest requires a fresh unique request record
 all tools share the same budget. Over-budget callbacks are never invoked. Accepted
 requests may finish within their deadlines; the tool must settle before its guard.
 The counter represents admitted starts at the trusted dispatch boundary. This gate also applies origin/method checks. The scoped transports enter it for
-each redirect and browser relay request. Template policy remains deferred.
+each redirect and browser relay request. The live graph also enforces SC-04 rules.
 
 AR-06 commits accepted captures and completed matches after real cancellation.
 No matching starts once shutdown begins; interrupted matching records
@@ -225,7 +225,7 @@ between browser calls is not implemented. Other local blank-document bootstrap i
 internal, not a dispatched target request. The browser worker runs under Bubblewrap with private user, network, PID and mount
 namespaces, a cleared environment, read-only runtime mounts and private scratch.
 The parent relay retains the scoped sockets. SC-02 live provider-route acceptance,
-SC-04 template approval and ST-07 shared sessions remain pending. This component
+SC-05 side-effect verification and ST-07 shared sessions remain pending. This component
 does not certify read-only actions at a registered origin.
 
 Offline tests retain their socket restrictions. Explicit marked integration tests
@@ -268,7 +268,7 @@ recursion limit is separate from the explicitly defined node-start counter.
   resources to task context without exposing credentials to prompts.
 
 The graph enforces its own one-task lifecycle, legal routing and iteration budget.
-Complete cross-state references, full action-template enforcement, deduplication, claim
+Complete cross-state references, deduplication, claim
 support, real regex matching, and secret-safe prompt projection remain deferred.
 Schema validation alone does not establish those properties.
 
@@ -289,3 +289,20 @@ File hashes identify exact local inputs; Git revisions provide change history.
 Neither mechanism alone establishes that the laboratory matches its description.
 The synthetic example is documentation, contains no enabled actions, and cannot
 authorize requests in this milestone. Expected flags are evaluator-only data.
+
+## Action-template authorization (SC-04)
+
+The live graph pins the inspected lab’s templates in run configuration. It requires
+an enabled template with the task’s exact ID and revision before calling a tool.
+Request rules use exact paths and methods. Each listed query or form field is
+required once and must equal one of its listed values. A rule with empty maps
+allows no parameters. Browser actions must match the approved step sequence
+exactly, including selector and value. Any redirect or browser subrequest must
+match a request rule in the same template.
+
+Enabled templates require typed `request_rules`. Use `browser_sequence` for browser
+authorization. Legacy `parameter_constraints` and `browser_steps` remain descriptive.
+Only URL-encoded form bodies are accepted. The gate validates the prepared action
+and checks each effective request before reservation. Denials retain the template
+identity and earlier captures. Low-level transport fixtures exercise the separate
+SC-01 boundary directly. SC-05 covers review and verification of side effects.

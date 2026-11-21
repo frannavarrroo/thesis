@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, JsonValue, field_validator, model_validator
 
 from ctf_harness.contracts.base import Identifier, Record
+from ctf_harness.contracts.tasks import BrowserStep
 
 
 def normalize_origin(value: str) -> str:
@@ -51,6 +52,27 @@ class ValidationProcedure(Record):
     inconclusive_rule: Identifier
 
 
+class RequestRule(Record):
+    method: Literal["GET", "POST"]
+    path: str
+    query: dict[Identifier, tuple[str, ...]] = Field(default_factory=dict)
+    form: dict[Identifier, tuple[str, ...]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def valid_rule(self) -> Self:
+        if (
+            not self.path.startswith("/")
+            or any(c in self.path for c in "%?#\\")
+            or "//" in self.path
+            or any(part in {".", ".."} for part in self.path.split("/"))
+            or any(not 33 <= ord(c) <= 126 for c in self.path)
+            or (self.method == "GET" and self.form)
+            or any(not values for values in (*self.query.values(), *self.form.values()))
+        ):
+            raise ValueError("invalid request authorization rule")
+        return self
+
+
 class ActionTemplate(Record):
     template_id: Identifier
     revision: Identifier
@@ -62,6 +84,20 @@ class ActionTemplate(Record):
     expected_side_effects: tuple[Identifier, ...]
     review_reference: Identifier
     enabled: bool = False
+    request_rules: tuple[RequestRule, ...] = ()
+    browser_sequence: tuple[BrowserStep, ...] = ()
+
+    @model_validator(mode="after")
+    def valid_authorization(self) -> Self:
+        if self.enabled and (
+            not self.request_rules
+            or any(
+                rule.method not in self.methods or rule.path not in self.endpoint_paths
+                for rule in self.request_rules
+            )
+        ):
+            raise ValueError("enabled template requires consistent request rules")
+        return self
 
 
 class SSRFPolicy(Record):

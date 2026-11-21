@@ -6,7 +6,7 @@ CTF laboratories. The specification is [requirements-revised.md](requirements-re
 The package includes typed contracts, local configuration inspection, input preflight,
 and a sequential LangGraph executor with offline model doubles and explicitly injected
 HTTP/Playwright transports. Target-origin/method enforcement is verified with real
-loopback servers and Chromium. Provider adapters, action-template policy, persistent
+loopback servers and Chromium. Provider adapters, persistent
 evidence storage, real flag matching, and full reporting remain deferred. Tool captures can be committed to an injected
 evidence store before graph guards run. The noninteractive `run` command uses an
 explicit mock by default that reports live execution as unavailable.
@@ -139,11 +139,9 @@ or the iteration budget ends the run with one local report event. Outcomes are
 labeled `mock`. Offline runs disable ambient tracing and external callbacks.
 
 Pass this executor to `main(arguments, executor=executor)` to exercise the CLI with
-scripted responses. The default CLI behavior remains unchanged. This graph has no
-action-template authorization. Offline adapters remain the default. The explicitly
-injected SC-01 transports enforce target origin/method and use the same supervised
-dispatch gate. Manifest action-template policy and bounded prompt projection remain
-deferred.
+scripted responses. The live graph enforces manifest action templates before tool
+execution and checks each request through the supervised dispatch gate. Bounded
+prompt projection remains deferred.
 Task fingerprint hashes are provisional proposal/context identifiers, not ST-08
 canonical action fingerprints. The report event and minimal outcome do not implement
 RP-01/RP-02 report files or evidence artifacts.
@@ -256,8 +254,8 @@ native redirects. This is an explicit compatibility limit. Browser sessions/cook
 do not persist between tool calls; ST-07 remains deferred.
 
 Abort closes parent streams and terminates the owned browser process group. Normal
-completion closes the context and reaps its worker before returning. The transport
-does not implement SC-04 action-template authorization or certify read-only behavior.
+completion closes the context and reaps its worker before returning. The live graph requires an enabled SC-04 template for each tool action. SC-05
+covers independent verification of side effects.
 Existing vulnerability labs and provider connections are not enabled automatically.
 
 Install the browser required by the locked Playwright package, then run acceptance:

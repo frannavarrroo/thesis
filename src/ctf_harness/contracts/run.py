@@ -15,7 +15,7 @@ from ctf_harness.contracts.evidence import (
     RequestRecord,
 )
 from ctf_harness.contracts.findings import Finding, Hypothesis, Observation
-from ctf_harness.contracts.labs import normalize_origin
+from ctf_harness.contracts.labs import ActionTemplate, normalize_origin
 from ctf_harness.contracts.tasks import TaskRecord, WorkerResult
 
 
@@ -38,6 +38,7 @@ class RunConfiguration(Record):
     file_identities: tuple[FileIdentity, ...]
     lab_id: Identifier
     lab_revision: Identifier
+    action_templates: tuple[ActionTemplate, ...] = ()
 
 
 class RunState(Record):
@@ -80,5 +81,6 @@ def initial_state(run_id: str, inputs: RunInputs, inspection: InspectionResult) 
         file_identities=inspection.files,
         lab_id=lab.lab_id,
         lab_revision=lab.revision,
+        action_templates=lab.action_templates,
     )
     return RunState(run_id=run_id, config=config)

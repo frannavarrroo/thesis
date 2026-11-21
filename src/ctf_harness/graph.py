@@ -17,7 +17,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from ctf_harness.capture import CaptureCollector
 from ctf_harness.config import Limits
 from ctf_harness.contracts.enums import RunStatus, TaskStatus, TerminationReason, Worker
-from ctf_harness.contracts.evidence import ExecutionEvent, MessageRecord
+from ctf_harness.contracts.evidence import ExecutionEvent, MessageRecord, RequestAttempt
 from ctf_harness.contracts.run import RunState
 from ctf_harness.contracts.tasks import (
     PlannerDecision,
@@ -42,6 +42,7 @@ from ctf_harness.ports import (
 from ctf_harness.runtime import RunOutcome
 from ctf_harness.scope import PolicyViolation
 from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
+from ctf_harness.template_policy import authorize_action
 
 # Pydantic accepts Annotated unions; mypy does not yet accept this TypeForm.
 _planner: TypeAdapter[PlanTask | TaskExhausted] = TypeAdapter(PlannerDecision)  # type: ignore[arg-type]
@@ -470,6 +471,38 @@ class _Controller:
         errors: list[str] = []
         result: ToolResult | None = None
         try:
+            if self.execution_mode == "live" or getattr(
+                self.tool, "requires_template_authorization", False
+            ):
+                proposal = task.proposal
+                collector.template_identity = (proposal.template_id, proposal.template_revision)
+                collector.template = next(
+                    (
+                        item
+                        for item in state.config.action_templates
+                        if item.enabled
+                        and (item.template_id, item.revision) == collector.template_identity
+                    ),
+                    None,
+                )
+                spec = execution.specification
+                try:
+                    if collector.template is None:
+                        raise PolicyViolation("template_not_enabled")
+                    authorize_action(collector.template, spec, state.config.target_origin)
+                except PolicyViolation as error:
+                    collector.deny_request(
+                        RequestAttempt(
+                            request_id=f"{invocation}-action",
+                            task_id=task.task_id,
+                            invocation_id=invocation,
+                            started_at=datetime.now(UTC),
+                            method=spec.method if spec.kind == "http" else "",
+                            url=spec.url if spec.kind == "http" else state.config.target_origin,
+                            source="prepared_action",
+                        ),
+                        str(error),
+                    )
             raw = await self.supervisor.invoke(
                 lambda: self.tool.execute(execution.model_copy(deep=True), capture=collector),
                 state.config.deployment.limits.tool_call_seconds,

@@ -12,10 +12,12 @@ from ctf_harness.contracts.evidence import (
     RequestAttempt,
     RequestRecord,
 )
+from ctf_harness.contracts.labs import ActionTemplate
 from ctf_harness.contracts.run import RunState
 from ctf_harness.ports import EvidenceStore, EvidenceWrite, FlagMatcher, RequestLimitError
 from ctf_harness.scope import PolicyViolation, safe_url, scoped_url
 from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
+from ctf_harness.template_policy import authorize_request
 
 T = TypeVar("T")
 
@@ -37,6 +39,8 @@ class CaptureCollector:
         matcher: FlagMatcher | None,
         supervisor: Supervisor,
     ) -> None:
+        self.template: ActionTemplate | None = None
+        self.template_identity: tuple[str, str] | None = None
         self.target_origin = state.config.target_origin
         self.denials: list[PolicyDenial] = []
         self.task_id = state.active_task_id
@@ -66,7 +70,12 @@ class CaptureCollector:
             self.reject("capture_owner_mismatch")
 
     async def dispatch_request(
-        self, request: RequestRecord | RequestAttempt, dispatch: Callable[[], Awaitable[T]]
+        self,
+        request: RequestRecord | RequestAttempt,
+        dispatch: Callable[[], Awaitable[T]],
+        *,
+        headers: dict[str, str] | None = None,
+        body: bytes = b"",
     ) -> T:
         try:
             data = request.model_dump()
@@ -74,6 +83,10 @@ class CaptureCollector:
             self.check_owner(request.task_id, request.invocation_id)
             try:
                 url = scoped_url(request.url, request.method, self.target_origin)
+                if self.template_identity is not None:
+                    if self.template is None or headers is None:
+                        raise PolicyViolation("template_request_missing")
+                    authorize_request(self.template, request.method, url, headers, body)
             except PolicyViolation as error:
                 self.deny_request(RequestAttempt(**data, source=source), str(error))
                 raise
@@ -104,6 +117,8 @@ class CaptureCollector:
                 url=safe_url(attempt.url),
                 source=attempt.source,
                 reason=reason,
+                template_id=self.template_identity[0] if self.template_identity else None,
+                template_revision=self.template_identity[1] if self.template_identity else None,
             )
         )
         self.supervisor.abort()

@@ -18,6 +18,8 @@ from ctf_harness.transports.isolation import browser_command
 
 
 class ScopedBrowserTransport:
+    requires_template_authorization = True
+
     def __init__(self, http: ScopedHTTPTransport, *, action_limit: int = 10) -> None:
         self.http = http
         self.action_limit = action_limit
