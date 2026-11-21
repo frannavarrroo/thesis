@@ -40,6 +40,7 @@ from ctf_harness.ports import (
     ToolTimeoutError,
 )
 from ctf_harness.runtime import RunOutcome
+from ctf_harness.scope import PolicyViolation
 from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
 
 # Pydantic accepts Annotated unions; mypy does not yet accept this TypeForm.
@@ -105,12 +106,14 @@ class GraphRunExecutor:
         tool: ToolPort,
         evidence_store: EvidenceStore | None = None,
         flag_matcher: FlagMatcher | None = None,
+        execution_mode: Literal["mock", "live"] = "mock",
     ) -> None:
         self._planner = planner
         self._workers = {Worker.HTTP: http_worker, Worker.BROWSER: browser_worker}
         self._tool = tool
         self._store = evidence_store
         self._matcher = flag_matcher
+        self._execution_mode = execution_mode
         self._running = False
         self._broken = False
 
@@ -138,6 +141,7 @@ class GraphRunExecutor:
             self._store,
             self._matcher,
             state.config.deployment.limits,
+            self._execution_mode,
         )
         try:
             return await controller.run(state)
@@ -163,7 +167,9 @@ class _Controller:
         store: EvidenceStore | None,
         matcher: FlagMatcher | None,
         limits: Limits,
+        execution_mode: Literal["mock", "live"],
     ) -> None:
+        self.execution_mode = execution_mode
         self.planner = planner
         self.workers = workers
         self.tool = tool
@@ -474,6 +480,9 @@ class _Controller:
         except OperationExpired as error:
             signals.add(error.reason)
             errors.append(error.code)
+        except PolicyViolation:
+            signals.add(TerminationReason.POLICY_VIOLATION)
+            errors.append("policy_violation")
         except ToolTimeoutError:
             signals.add(TerminationReason.FATAL_ERROR)
             errors.append("tool_timeout")
@@ -507,6 +516,10 @@ class _Controller:
                 errors.append("invalid_output")
         # Settlement runs for successful, partial-error, and interrupted tool invocations.
         await collector.settle(state)
+        if collector.denials:
+            signals.add(TerminationReason.POLICY_VIOLATION)
+            for denial in collector.denials:
+                state = _event(state, "policy_denial", **denial.model_dump(mode="json"))
         if collector.deadline_exceeded:
             signals.add(TerminationReason.DEADLINE_EXCEEDED)
         if collector.request_limit:
@@ -613,11 +626,12 @@ class _Controller:
             termination_reason=reason,
             iterations_used=state.iterations_used,
             requests_started=state.requests_started,
-            execution_mode="mock",
+            execution_mode=self.execution_mode,
             diagnostic_code=str(errors[-1].details["code"]) if errors else None,
             tasks=state.tasks,
             evidence_index=state.evidence_index,
             request_records=state.request_records,
             flag_matches=state.flag_matches,
+            policy_denials=tuple(e for e in state.execution_events if e.kind == "policy_denial"),
         )
         return {**data, "snapshot": state, "outcome": outcome}

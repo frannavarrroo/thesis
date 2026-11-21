@@ -21,6 +21,25 @@ class EvidenceMetadata(Record):
     truncated: bool
 
 
+class RequestAttempt(Record):
+    request_id: Identifier
+    task_id: Identifier
+    invocation_id: Identifier
+    started_at: AwareDatetime
+    method: str
+    url: str
+    source: Identifier = "http"
+
+
+class PolicyDenial(Record):
+    task_id: Identifier
+    invocation_id: Identifier
+    method: str
+    url: str
+    source: Identifier
+    reason: Identifier
+
+
 class RequestRecord(Record):
     request_id: Identifier
     task_id: Identifier

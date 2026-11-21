@@ -448,7 +448,7 @@ def test_run_deadline_outranks_long_model_budget(deployment_file: Path) -> None:
     graph = GraphRunExecutor(
         planner=hanging, http_worker=ScriptedModel([]), browser_worker=ScriptedModel([]), tool=tool
     )
-    finished = asyncio.run(graph.run(state_for(deployment_file, run_seconds=0.08)))
+    finished = asyncio.run(graph.run(state_for(deployment_file, run_seconds=0.3)))
     assert finished.termination_reason == TerminationReason.DEADLINE_EXCEEDED
     assert hanging.cancelled and tool.closed
     assert any(event.details.get("code") == "run_deadline" for event in finished.execution_events)

@@ -311,6 +311,7 @@ h11==0.16.0 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
     # via
     #   -c requirements/runtime.txt
+    #   ctf-harness (pyproject.toml)
     #   httpcore
     #   httpcore2
 hatchling==1.33.0 \

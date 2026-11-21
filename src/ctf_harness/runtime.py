@@ -4,7 +4,12 @@ from typing import Literal, Protocol
 
 from ctf_harness.contracts.base import Counter, Identifier, Record
 from ctf_harness.contracts.enums import TerminationReason
-from ctf_harness.contracts.evidence import EvidenceMetadata, FlagMatch, RequestRecord
+from ctf_harness.contracts.evidence import (
+    EvidenceMetadata,
+    ExecutionEvent,
+    FlagMatch,
+    RequestRecord,
+)
 from ctf_harness.contracts.run import RunInputs, RunState
 from ctf_harness.contracts.tasks import TaskRecord
 
@@ -26,6 +31,7 @@ class RunOutcome(Record):
     evidence_index: tuple[EvidenceMetadata, ...] = ()
     request_records: tuple[RequestRecord, ...] = ()
     flag_matches: tuple[FlagMatch, ...] = ()
+    policy_denials: tuple[ExecutionEvent, ...] = ()
 
 
 class RunExecutor(Protocol):

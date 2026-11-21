@@ -5,9 +5,16 @@ from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Never, TypeVar
 
-from ctf_harness.contracts.evidence import EvidenceReference, FlagMatch, RequestRecord
+from ctf_harness.contracts.evidence import (
+    EvidenceReference,
+    FlagMatch,
+    PolicyDenial,
+    RequestAttempt,
+    RequestRecord,
+)
 from ctf_harness.contracts.run import RunState
 from ctf_harness.ports import EvidenceStore, EvidenceWrite, FlagMatcher, RequestLimitError
+from ctf_harness.scope import PolicyViolation, safe_url, scoped_url
 from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
 
 T = TypeVar("T")
@@ -30,6 +37,8 @@ class CaptureCollector:
         matcher: FlagMatcher | None,
         supervisor: Supervisor,
     ) -> None:
+        self.target_origin = state.config.target_origin
+        self.denials: list[PolicyDenial] = []
         self.task_id = state.active_task_id
         self.invocation_id = invocation_id
         self.store = store
@@ -57,10 +66,20 @@ class CaptureCollector:
             self.reject("capture_owner_mismatch")
 
     async def dispatch_request(
-        self, request: RequestRecord, dispatch: Callable[[], Awaitable[T]]
+        self, request: RequestRecord | RequestAttempt, dispatch: Callable[[], Awaitable[T]]
     ) -> T:
         try:
-            record = RequestRecord.model_validate(request.model_dump())
+            data = request.model_dump()
+            source = str(data.pop("source", "http"))
+            self.check_owner(request.task_id, request.invocation_id)
+            try:
+                url = scoped_url(request.url, request.method, self.target_origin)
+            except PolicyViolation as error:
+                self.deny_request(RequestAttempt(**data, source=source), str(error))
+                raise
+            record = RequestRecord.model_validate(data | {"url": url})
+        except (PolicyViolation, CaptureError):
+            raise
         except (ValueError, AttributeError):
             self.reject("invalid_request_record")
         self.check_owner(record.task_id, record.invocation_id)
@@ -74,6 +93,21 @@ class CaptureCollector:
         self.request_ids.add(record.request_id)
         self.requests.append(record)
         return await dispatch()
+
+    def deny_request(self, attempt: RequestAttempt, reason: str) -> Never:
+        self.check_owner(attempt.task_id, attempt.invocation_id)
+        self.denials.append(
+            PolicyDenial(
+                task_id=attempt.task_id,
+                invocation_id=attempt.invocation_id,
+                method=attempt.method[:32],
+                url=safe_url(attempt.url),
+                source=attempt.source,
+                reason=reason,
+            )
+        )
+        self.supervisor.abort()
+        raise PolicyViolation(reason)
 
     def append_evidence(self, evidence: EvidenceWrite) -> None:
         try:

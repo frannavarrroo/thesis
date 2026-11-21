@@ -4,7 +4,7 @@ These contracts grant no network, filesystem, or execution capabilities by thems
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Literal, Protocol, TypeVar
+from typing import Literal, Never, Protocol, TypeVar
 
 from pydantic import JsonValue
 
@@ -14,6 +14,7 @@ from ctf_harness.contracts.evidence import (
     EvidenceReference,
     FlagMatch,
     MessageRecord,
+    RequestAttempt,
     RequestRecord,
 )
 from ctf_harness.contracts.tasks import ToolResult, ToolSpecification
@@ -63,8 +64,10 @@ class EvidenceWrite(Record):
 
 class ToolCapturePort(Protocol):
     async def dispatch_request(
-        self, request: RequestRecord, dispatch: Callable[[], Awaitable[T]]
+        self, request: RequestRecord | RequestAttempt, dispatch: Callable[[], Awaitable[T]]
     ) -> T: ...
+
+    def deny_request(self, attempt: RequestAttempt, reason: str) -> Never: ...
 
     def append_evidence(self, evidence: EvidenceWrite) -> None: ...
 

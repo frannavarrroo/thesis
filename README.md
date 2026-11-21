@@ -4,9 +4,10 @@ A Python research project for a master's thesis on autonomous agents in isolated
 CTF laboratories. The specification is [requirements-revised.md](requirements-revised.md).
 
 The package includes typed contracts, local configuration inspection, input preflight,
-and a sequential LangGraph executor verified with offline model/tool doubles. Live
-model/tool adapters, policy enforcement, persistent evidence storage, real flag matching,
-and full reporting remain deferred. Tool captures can be committed to an injected
+and a sequential LangGraph executor with offline model doubles and explicitly injected
+HTTP/Playwright transports. Target-origin/method enforcement is verified with real
+loopback servers and Chromium. Provider adapters, action-template policy, persistent
+evidence storage, real flag matching, and full reporting remain deferred. Tool captures can be committed to an injected
 evidence store before graph guards run. The noninteractive `run` command uses an
 explicit mock by default that reports live execution as unavailable.
 
@@ -29,7 +30,9 @@ building/installing this project additionally needs the locked build tools from 
 development environment. For a distributable wheel, run
 `.venv/bin/python -m build --no-isolation` after the development installation.
 
-Tests disable IP sockets; local Unix sockets remain available for asyncio's event loop.
+Default tests disable IP sockets and exclude integration cases; Unix sockets remain
+available for asyncio. The explicit integration suite enables loopback fixtures and
+runs real Chromium. See the SC-01 setup below.
 No environment activation is required. To use an existing environment with the check
 script, set `CTF_HARNESS_PYTHON` to its **absolute** Python executable path. Checks
 operate on the new package and its tests, not the historical lab source trees.
@@ -137,9 +140,10 @@ labeled `mock`. Offline runs disable ambient tracing and external callbacks.
 
 Pass this executor to `main(arguments, executor=executor)` to exercise the CLI with
 scripted responses. The default CLI behavior remains unchanged. This graph has no
-live-target authorization: use offline adapters. It enforces async operation/run
-deadlines and request reservation through the capture gate. Manifest policy and
-bounded prompt projection remain deferred.
+action-template authorization. Offline adapters remain the default. The explicitly
+injected SC-01 transports enforce target origin/method and use the same supervised
+dispatch gate. Manifest action-template policy and bounded prompt projection remain
+deferred.
 Task fingerprint hashes are provisional proposal/context identifiers, not ST-08
 canonical action fingerprints. The report event and minimal outcome do not implement
 RP-01/RP-02 report files or evidence artifacts.
@@ -221,7 +225,57 @@ separate interpreter shutdown test. A real regex engine, live transport enforcem
 and disk reports remain deferred. The scripted matcher never executes a regex.
 Timing assertions allow scheduler overhead; this is not a hard real-time runtime.
 
-## Dependencies and optional browser installation
+## Scoped HTTP and browser transports (SC-01)
+
+`ScopedTool(ScopedHTTPTransport(target_origin), browser_action_limit=10)` implements
+`ToolPort` for explicitly authorized fixtures. Pass it to `GraphRunExecutor` with
+`execution_mode="live"`, the normal model ports, an evidence store, and an async
+matcher. This mode labels target transport use; it does not claim a live provider
+model. CLI defaults and `check-config` availability declarations remain unchanged.
+
+The dispatch gate rejects methods other than GET/POST and origins differing in
+scheme, normalized hostname, or effective port. It rejects credentials and ambiguous
+URLs, strips fragments, and records sanitized `policy_denial` events. Denied attempts
+invoke no request callback and consume no request unit; policy violations terminate
+the graph even if an adapter catches the denial. Minimal outcomes include
+`policy_denials`. Callers may supply `RequestAttempt` for methods/URLs that cannot
+be represented by an admitted `RequestRecord`.
+
+The HTTP transport uses owned asyncio/h11 streams, verified TLS, no environment
+proxies, no retries, and explicit redirect hops. Every hop is checked and budgeted;
+POST changes to GET on 301/302/303 and is retained on 307/308. Host overrides are
+rejected. Retained bodies and partial responses are bounded by `stored_response_bytes`.
+No response decompression or full capture/reporting guarantee is claimed here.
+
+The Playwright worker owns a fresh context per tool call. All routed HTTP requests
+are fulfilled by the parent HTTP relay, including frames, popups and subresources.
+Service workers, WebSockets and accepted downloads are disabled. HTTP redirects
+are followed by the relay, and the final response is fulfilled at the original
+browser URL: final-URL metadata and relative resource resolution can differ from
+native redirects. This is an explicit compatibility limit. Browser sessions/cookies
+do not persist between tool calls; ST-07 remains deferred.
+
+Abort closes parent streams and terminates the owned browser process group. Normal
+completion closes the context and reaps its worker before returning. The transport
+does not implement SC-04 action-template authorization or certify read-only behavior.
+Existing vulnerability labs and provider connections are not enabled automatically.
+
+Install the browser required by the locked Playwright package, then run acceptance:
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/tmp/ctf-harness-browsers .venv/bin/python -m playwright install chromium
+PLAYWRIGHT_BROWSERS_PATH=/tmp/ctf-harness-browsers sh scripts/check-integration.sh
+```
+
+Use the same browser-path setting for setup and execution. The integration suite
+requires Linux, Chromium's OS libraries, and `openssl` for an ephemeral loopback TLS
+certificate. Missing Chromium is a setup failure, not a skipped acceptance test;
+older cached revisions are never substituted. Integration cases cover each SC-01
+request source, redirect chains, prohibited features, denial reporting and teardown.
+Their loopback counters verify zero requests at denied destinations. This verifies
+the synthetic fixture scope, not arbitrary browser or network containment.
+
+## Dependencies and browser installation
 
 `pyproject.toml` declares compatible dependency ranges; the committed locks select
 exact versions and hashes. Regenerate both locks together from the project root:
@@ -237,7 +291,8 @@ lock, run the checks, and review both lock diffs. `pip-tools` itself is pinned b
 the development lock. These are dependency-resolution operations and require network
 access. Use `--cache-dir /tmp/ctf-harness-pip-tools` if your user cache is unavailable.
 
-Chromium is **not needed** for this milestone's tests. When browser integration begins:
+Chromium is not needed for the default offline suite. Real SC-01 integration tests
+require the revision selected by the installed Playwright lock:
 
 ```sh
 .venv/bin/python -m playwright install chromium
@@ -261,4 +316,5 @@ approved fixtures or certified for SSRF containment/read-only operations.
 
 Generated artifacts will live under `artifacts/<run-id>/` and are ignored by Git.
 Expected flags and evaluation answers belong in evaluator-only fixtures, not model
-inputs. Hosted CI, live evaluation, lab resets, and live execution are later milestones.
+inputs. Hosted CI, live-model evaluation, lab resets, and complete live execution remain
+later milestones; SC-01 transport acceptance uses isolated synthetic fixtures.

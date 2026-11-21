@@ -1,8 +1,9 @@
 # Architecture and ownership
 
 The package implements data contracts, configuration inspection, input preflight,
-and a sequential agent graph verified with offline adapters. The CLI default remains
-an unavailable-runtime mock. Live adapters and target tools remain deferred.
+and a sequential agent graph with offline models and scoped live HTTP/browser tools.
+The CLI default remains an unavailable-runtime mock. Provider adapters and complete
+live policy remain deferred.
 
 ## Current modules
 
@@ -16,6 +17,7 @@ an unavailable-runtime mock. Live adapters and target tools remain deferred.
 | `preflight` | IN-02 run entry validation with a bounded, isolated stdlib regex worker. |
 | `graph` | Offline LangGraph executor, controller-owned routing, one-task lifecycle, capture commits and execution trace. |
 | `capture` | Invocation-local dispatch gating, capture validation, persistence and grounded-match checks before guards. |
+| `scope` / `transports` | Origin/method policy, owned HTTP streams and a controlled Playwright relay. |
 | `supervisor` | Monotonic operation/run deadlines, shared request gate, immediate abort and bounded cancellation/cleanup. |
 | `runtime` | Injectable async `RunExecutor`, minimal terminal `RunOutcome`, and explicit unavailable-runtime mock. |
 
@@ -31,8 +33,8 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 | --- | --- |
 | Controller extensions | Complete live policy signals and cross-state references; offline async supervision exists. |
 | Planner/workers | LangChain-backed typed proposals and prepare/interpret stages. |
-| Policy | Deterministically approve templates, scope, fingerprints, retries, and budgets. |
-| Transport/runtime | Guard every target request; isolate provider traffic; manage sessions and cancellation. |
+| Policy extensions | Approve action templates, canonical fingerprints and retries; origin/method policy exists. |
+| Transport/runtime extensions | Provider isolation, shared sessions and full policy; scoped HTTP/Playwright transport exists. |
 | Evidence | Persistent artifacts and live capture; injected in-memory capture commits exist. |
 | Validation | Evaluate registered observables against captured evidence. |
 | Prompts | Construct bounded contexts from trusted policy and labeled untrusted data. |
@@ -97,9 +99,9 @@ reason; pre-tool and interpretation failures retain their earlier status behavio
 Local report/termination events occur once, outside the iteration budget, after
 closing the tool. Cleanup is attempted exactly once even if execution fails; a
 cleanup exception propagates as a sanitized failure, without claiming completion.
-`ScriptedTool` performs no target traffic and does not capture evidence. All graph
-outcomes are labeled mock, and ambient tracing/callbacks are disabled. Only offline
-adapters should be injected until live policy enforcement exists.
+`ScriptedTool` performs no target traffic and does not capture evidence. Graph
+outcomes default to mock (explicit scoped-transport injection may select live), and ambient tracing/callbacks are disabled. Live transports may be explicitly injected for authorized fixtures; action-template
+policy and full capability isolation remain deferred.
 
 Task context hashes cover immutable run configuration and action hashes cover
 planner proposals. They fill required fields provisionally, with no claim of ST-08
@@ -173,8 +175,8 @@ reservation occur without a scheduling point before invoking the callback. Each
 redirect or concurrent browser subrequest requires a fresh unique request record;
 all tools share the same budget. Over-budget callbacks are never invoked. Accepted
 requests may finish within their deadlines; the tool must settle before its guard.
-The counter represents admitted starts at the trusted dispatch boundary. This gate
-does not itself implement live transport interception or origin/template policy.
+The counter represents admitted starts at the trusted dispatch boundary. This gate also applies origin/method checks. The scoped transports enter it for
+each redirect and browser relay request. Template policy remains deferred.
 
 AR-06 commits accepted captures and completed matches after real cancellation.
 No matching starts once shutdown begins; interrupted matching records
@@ -186,6 +188,49 @@ CPU-bound or abort-resistant code requires process isolation. Asyncio timers do 
 provide a hard real-time bound against blocking code or scheduler delays. A violating
 pending task can still prevent event-loop shutdown, even though target abort is
 independent. Offline tests release such deliberate violations after asserting failure.
+
+## Scope enforcement and live transports (SC-01)
+
+A `RequestAttempt` can represent prohibited methods/schemes before admission.
+The capture gate validates it against immutable `RunConfiguration.target_origin`
+before reserving a request unit. Admitted requests become existing GET/POST
+`RequestRecord` entries. Policy denials retain sanitized URL, method, source, owner
+IDs and reason. They latch across adapter exceptions, abort dispatch, and commit as
+`policy_denial` events before the guard selects `policy_violation`. Minimal outcomes
+retain these events. Mode defaults remain mock; explicit real-target construction
+sets the executor's mode to live without claiming live-provider integration.
+
+`ScopedHTTPTransport` owns asyncio streams and parses HTTP/1.1 with h11. It generates
+origin-form request targets and authority/framing headers, requires TLS verification,
+ignores proxy environment variables, and implements no automatic retries. Redirects
+are explicit and individually scoped/budgeted. Only GET/POST are admitted, with
+POST-to-GET semantics for 301/302/303 and preservation for 307/308. Body capture retains
+configured prefixes, hashes and truncation metadata, including partial responses.
+Abort disables dispatch and aborts owned streams; no live handle enters serialized state.
+
+`ScopedBrowserTransport` owns a Linux worker process group. Its bounded JSON-lines
+IPC carries browser request attempts and parent-relayed responses. Context routing
+is installed before page creation and fulfills every routed HTTP request through
+`ScopedHTTPTransport`; it never continues an original browser HTTP request directly.
+Context settings block service workers/download acceptance, WebSocket routing blocks
+upstream connections, and navigation/API hooks audit blocked feature attempts.
+Fresh contexts cover frames and popups; normal completion closes them and reaps the
+worker, preventing autonomous target traffic between calls. Abort kills the worker
+process group and parent streams independently of coroutine cancellation.
+
+The relay explicitly follows every server redirect before fulfilling the final
+response at the original browser URL. It deliberately does not preserve native final
+URL, relative-base resolution, or browser redirect metadata. Cookie/session continuity
+between browser calls is not implemented. Other local blank-document bootstrap is
+internal, not a dispatched target request. Full SC-02 sandbox/capability isolation,
+SC-04 template approval and ST-07 shared sessions remain deferred. This component
+does not certify read-only actions at a registered origin.
+
+Offline tests retain their socket restrictions. Explicit marked integration tests
+use loopback servers, an ephemeral TLS CA and the exact installed Playwright Chromium
+revision; missing browsers fail setup. Real fixture counters verify each listed
+request source, redirects and prohibited features. Browser and HTTP teardown and
+policy-denial reporting are checked as runtime evidence, separately from schema tests.
 
 ## Intended full runtime flow
 
@@ -221,7 +266,7 @@ recursion limit is separate from the explicitly defined node-start counter.
   resources to task context without exposing credentials to prompts.
 
 The graph enforces its own one-task lifecycle, legal routing and iteration budget.
-Complete cross-state references, live dispatch interception, deduplication, claim
+Complete cross-state references, full action-template enforcement, deduplication, claim
 support, real regex matching, and secret-safe prompt projection remain deferred.
 Schema validation alone does not establish those properties.
 
