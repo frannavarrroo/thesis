@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import stat
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -12,9 +13,11 @@ from pydantic import JsonValue, ValidationError
 from ctf_harness.cli import main
 from ctf_harness.config import inspect_configuration
 from ctf_harness.contracts.enums import Phase, RunStatus, TaskStatus, TerminationReason, Worker
+from ctf_harness.contracts.evidence import EvidenceMetadata, EvidenceReference, ExecutionEvent
+from ctf_harness.contracts.findings import Finding, FindingStatusChange, Observation
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state, validate_transition
 from ctf_harness.contracts.tasks import PlanTask, TaskProposal, ToolResult
-from ctf_harness.graph import GraphRunExecutor
+from ctf_harness.graph import GraphRunExecutor, _commit
 from ctf_harness.ports import ModelRequest, ModelResponse, ToolCapturePort, ToolExecution
 from ctf_harness.testing.scripted_model import ScriptedModel
 from ctf_harness.testing.scripted_tool import ScriptedTool
@@ -674,3 +677,124 @@ def test_illegal_controller_transition(deployment_file: Path, case: str) -> None
     after = RunState.model_validate(data)
     with pytest.raises(ValueError):
         validate_transition(before, after)
+
+
+def history_snapshot(deployment_file: Path) -> RunState:
+    state = RunState.model_validate(planned_snapshot(deployment_file))
+    now = datetime.now(UTC)
+    event = ExecutionEvent(
+        event_id="start",
+        timestamp=now,
+        iteration=1,
+        kind="invocation_start",
+        task_id="task-1",
+        details={"invocation_id": "tool-1", "node": "tool"},
+    )
+    evidence = EvidenceMetadata(
+        evidence_id="body",
+        captured_at=now,
+        task_id="task-1",
+        invocation_id="tool-1",
+        content_hash="0" * 64,
+        artifact_location="fixture",
+        kind="response_body",
+        media_type="text/plain",
+        encoding="utf-8",
+        stored_bytes=4,
+        truncated=False,
+    )
+    reference = EvidenceReference(evidence_id=evidence.evidence_id)
+    observation = Observation(
+        observation_id="first",
+        statement="fixture output",
+        evidence=(reference,),
+        creation_iteration=1,
+    )
+    finding = Finding.model_validate(
+        {
+            "finding_id": "finding",
+            "vulnerability_class": "known_vulnerable_component",
+            "affected_endpoint": "/",
+            "affected_parameter": None,
+            "component_id": "fixture",
+            "status": "suspected",
+            "evidence": [reference],
+            "validation_procedure_id": "fixture",
+            "status_changes": [],
+        }
+    )
+    return _commit(
+        state,
+        execution_events=(event, event.model_copy(update={"event_id": "end", "kind": "capture"})),
+        evidence_index=(evidence, evidence.model_copy(update={"evidence_id": "also-body"})),
+        observations=(observation, observation.model_copy(update={"observation_id": "second"})),
+        findings=(finding,),
+    )
+
+
+@pytest.mark.parametrize("ledger", ["execution_events", "evidence_index", "observations"])
+@pytest.mark.parametrize("edit", ["remove", "reorder", "replace"])
+def test_committed_history_is_append_only(deployment_file: Path, ledger: str, edit: str) -> None:
+    state = history_snapshot(deployment_file)
+    before = state.model_dump_json()
+    first, second = getattr(state, ledger)
+    fields = {
+        "execution_events": {"iteration": 0},
+        "evidence_index": {"artifact_location": "rewritten"},
+        "observations": {"statement": "rewritten"},
+    }
+    replacement = {
+        "remove": (first,),
+        "reorder": (second, first),
+        "replace": (first.model_copy(update=fields[ledger]), second),
+    }[edit]
+    with pytest.raises(ValueError, match=f"{ledger} is append-only"):
+        _commit(state, **{ledger: replacement})
+    assert state.model_dump_json() == before
+
+
+def test_successive_append_and_scalar_replacement(deployment_file: Path) -> None:
+    original = history_snapshot(deployment_file)
+    first, second = (
+        original.execution_events[-1].model_copy(update={"event_id": key})
+        for key in ("update-1", "update-2")
+    )
+    state = _commit(
+        original,
+        objective="first update",
+        phase=Phase.VULNERABILITY_ANALYSIS,
+        execution_events=(*original.execution_events, first),
+    )
+    final = _commit(
+        state,
+        objective="second update",
+        phase=Phase.RECONNAISSANCE,
+        execution_events=(*state.execution_events, second),
+    )
+    assert final.objective == "second update"
+    assert final.phase == Phase.RECONNAISSANCE
+    assert final.execution_events == (*original.execution_events, first, second)
+    with pytest.raises(ValidationError, match="duplicate ledger ID"):
+        _commit(final, execution_events=(*final.execution_events, second))
+
+
+def test_finding_status_requires_preserved_history(deployment_file: Path) -> None:
+    state = history_snapshot(deployment_file)
+    (finding,) = state.findings
+    change = FindingStatusChange.model_validate(
+        {
+            "status": "refuted",
+            "iteration": 1,
+            "evidence": finding.evidence,
+            "reason": "fixture",
+        }
+    )
+    updated = finding.model_copy(update={"status": change.status})
+    with pytest.raises(ValueError, match="requires a history entry"):
+        _commit(state, findings=(updated,))
+    with pytest.raises(ValidationError, match="disagrees with history"):
+        _commit(state, findings=(finding.model_copy(update={"status_changes": (change,)}),))
+    final = _commit(state, findings=(updated.model_copy(update={"status_changes": (change,)}),))
+    with pytest.raises(ValueError, match="history is append-only"):
+        _commit(final, findings=(updated,))
+    assert final.findings[0].status_changes == (change,)

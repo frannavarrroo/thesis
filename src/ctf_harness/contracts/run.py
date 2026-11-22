@@ -159,6 +159,12 @@ class RunState(Record):
             if completed is None or completed.assessment != self.last_worker_result or active:
                 raise ValueError("inconsistent last worker result")
 
+        if any(
+            finding.status_changes and finding.status != finding.status_changes[-1].status
+            for finding in self.findings
+        ):
+            raise ValueError("finding status disagrees with history")
+
         references = (
             *(ref for item in self.observations for ref in item.evidence),
             *(ref for item in self.findings for ref in item.evidence),
@@ -212,6 +218,11 @@ def validate_transition(before: RunState, after: RunState) -> None:
         and after.termination_reason != before.termination_reason
     ):
         raise ValueError("termination reason is immutable")
+    for name in ("evidence_index", "observations", "execution_events"):
+        previous = getattr(before, name)
+        if getattr(after, name)[: len(previous)] != previous:
+            raise ValueError(f"{name} is append-only")
+    _validate_finding_history(before.findings, after.findings)
     if len(after.tasks) < len(before.tasks):
         raise ValueError("task removed")
     for old, new in zip(before.tasks, after.tasks, strict=False):
@@ -260,6 +271,19 @@ def validate_transition(before: RunState, after: RunState) -> None:
     new_tasks = after.tasks[len(before.tasks) :]
     if len(new_tasks) > 1 or any(task.status != TaskStatus.PLANNED for task in new_tasks):
         raise ValueError("new task must start planned")
+
+
+def _validate_finding_history(before: tuple[Finding, ...], after: tuple[Finding, ...]) -> None:
+    if len(after) < len(before):
+        raise ValueError("finding removed")
+    for previous, current in zip(before, after, strict=False):
+        if previous.finding_id != current.finding_id:
+            raise ValueError("finding identity or order changed")
+        history = previous.status_changes
+        if current.status_changes[: len(history)] != history:
+            raise ValueError("finding status history is append-only")
+        if previous.status != current.status and len(current.status_changes) == len(history):
+            raise ValueError("finding status change requires a history entry")
 
 
 def initial_state(run_id: str, inputs: RunInputs, inspection: InspectionResult) -> RunState:
