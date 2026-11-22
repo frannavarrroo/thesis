@@ -1,11 +1,13 @@
 """Versioned laboratory policy descriptions; validation is not policy enforcement."""
 
+import hashlib
+import json
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import Field, JsonValue, field_validator, model_validator
 
-from ctf_harness.contracts.base import Identifier, Record
+from ctf_harness.contracts.base import Identifier, Record, Sha256
 from ctf_harness.contracts.tasks import BrowserStep
 
 
@@ -73,6 +75,21 @@ class RequestRule(Record):
         return self
 
 
+IncidentalEffect = Literal[
+    "lab_logs", "session_creation", "authentication_cookies", "request_counters"
+]
+
+
+class TemplateReview(Record):
+    incidental_effects: tuple[IncidentalEffect, ...] = ()
+    lab_id: Identifier
+    lab_revision: Identifier
+    template_id: Identifier
+    template_revision: Identifier
+    review_reference: Identifier
+    template_sha256: Sha256
+
+
 class ActionTemplate(Record):
     template_id: Identifier
     revision: Identifier
@@ -86,6 +103,11 @@ class ActionTemplate(Record):
     enabled: bool = False
     request_rules: tuple[RequestRule, ...] = ()
     browser_sequence: tuple[BrowserStep, ...] = ()
+
+    def review_digest(self) -> str:
+        payload = self.model_dump(mode="json", exclude={"enabled"})
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
     @model_validator(mode="after")
     def valid_authorization(self) -> Self:
@@ -120,6 +142,7 @@ class LabManifest(Record):
     network_id: Identifier
     ssrf: SSRFPolicy
     action_templates: tuple[ActionTemplate, ...]
+    template_reviews: tuple[TemplateReview, ...] = ()
     observables: tuple[ValidationObservable, ...]
     validation_procedures: tuple[ValidationProcedure, ...]
     procedures: tuple[ProcedureReference, ...]
@@ -149,6 +172,21 @@ class LabManifest(Record):
                 if identifier in all_ids:
                     raise ValueError(f"duplicate manifest ID: {identifier}")
                 all_ids.add(identifier)
+        reviews = {(r.template_id, r.template_revision): r for r in self.template_reviews}
+        if len(reviews) != len(self.template_reviews):
+            raise ValueError("duplicate template review")
+        for template in self.action_templates:
+            if not template.enabled:
+                continue
+            review = reviews.get((template.template_id, template.revision))
+            if (
+                review is None
+                or (review.lab_id, review.lab_revision) != (self.lab_id, self.revision)
+                or review.review_reference != template.review_reference
+                or review.incidental_effects != template.expected_side_effects
+                or review.template_sha256 != template.review_digest()
+            ):
+                raise ValueError(f"missing or stale read-only review for {template.template_id}")
         templates = {item.template_id for item in self.action_templates}
         observables = {item.observable_id for item in self.observables}
         procedures = {item.procedure_id for item in self.procedures}

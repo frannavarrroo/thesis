@@ -1,5 +1,10 @@
-import pytest
+import json
+from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
+from ctf_harness.config import inspect_configuration
 from ctf_harness.contracts.labs import ActionTemplate, RequestRule
 from ctf_harness.scope import PolicyViolation
 from ctf_harness.template_policy import authorize_request
@@ -46,3 +51,43 @@ def test_closed_form_and_query_rules(query: str, body: bytes, allowed: bool) -> 
     else:
         with pytest.raises(PolicyViolation, match="template_request_denied"):
             authorize_request(template, "POST", url, headers, body)
+
+
+@pytest.mark.parametrize("failure", ["missing", "stale", "lab_revision", "valid"])
+def test_manifest_requires_current_review(deployment_file: Path, failure: str) -> None:
+    path = deployment_file.parent.parent / "manifests/labs/example.json"
+    manifest = json.loads(path.read_text())
+    template = ActionTemplate(
+        template_id="read",
+        revision="1",
+        description="Read fixture",
+        methods=("GET",),
+        endpoint_paths=("/",),
+        parameter_constraints={},
+        browser_steps=(),
+        expected_side_effects=("request_counters",),
+        review_reference="fixture review",
+        enabled=True,
+        request_rules=(RequestRule(method="GET", path="/", query={"view": ("a",)}),),
+    )
+    manifest["action_templates"] = [template.model_dump(mode="json")]
+    if failure != "missing":
+        manifest["template_reviews"] = [
+            {
+                "lab_id": manifest["lab_id"],
+                "lab_revision": "incorrect" if failure == "lab_revision" else manifest["revision"],
+                "template_id": template.template_id,
+                "template_revision": template.revision,
+                "review_reference": template.review_reference,
+                "template_sha256": template.review_digest(),
+                "incidental_effects": ["request_counters"],
+            }
+        ]
+    if failure == "stale":
+        manifest["action_templates"][0]["request_rules"][0]["query"]["view"].append("b")
+    path.write_text(json.dumps(manifest))
+    if failure == "valid":
+        assert inspect_configuration(deployment_file).labs[0].action_templates == (template,)
+    else:
+        with pytest.raises(ValidationError, match="missing or stale read-only review"):
+            inspect_configuration(deployment_file)

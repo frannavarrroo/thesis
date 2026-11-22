@@ -1,8 +1,11 @@
 """SC-01 acceptance uses real loopback HTTP/TLS servers and locked Chromium."""
 
 import asyncio
+import hashlib
 import json
+import sqlite3
 import ssl
+import stat
 import subprocess
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -14,6 +17,7 @@ import pytest
 
 from ctf_harness.capture import CaptureCollector
 from ctf_harness.config import inspect_configuration
+from ctf_harness.contracts.labs import ActionTemplate
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
 from ctf_harness.contracts.tasks import BrowserAction, BrowserStep, HTTPRequest
 from ctf_harness.graph import GraphRunExecutor
@@ -30,6 +34,26 @@ pytestmark = [
     pytest.mark.enable_socket,
     pytest.mark.allow_hosts(["127.0.0.1", "::1"]),
 ]
+
+
+def protected_snapshot(root: Path) -> tuple[tuple[str, str, int], ...]:
+    return tuple(
+        (
+            path.name,
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+            stat.S_IMODE(path.stat().st_mode),
+        )
+        for path in sorted(root.iterdir())
+    )
+
+
+def test_protected_snapshot_detects_mutation(tmp_path: Path) -> None:
+    config = tmp_path / "service.toml"
+    config.write_text("mode = 'read_only'")
+    before = protected_snapshot(tmp_path)
+    config.chmod(0o600)
+    config.write_text("mode = 'changed'")
+    assert protected_snapshot(tmp_path) != before
 
 
 @dataclass
@@ -396,6 +420,7 @@ def test_browser_redirect_hops_use_the_relay(deployment_file: Path) -> None:
         "method",
         "write",
         "allowed",
+        "read_post",
         "redirect",
         "browser",
         "browser_subrequest",
@@ -433,7 +458,49 @@ def test_live_graph_template_authorization(deployment_file: Path, case: str) -> 
                     }
                 ]
             )
+            if case == "read_post":
+                template = manifest["action_templates"][0]
+                template["methods"] = ["POST"]
+                template["request_rules"] = [
+                    {"method": "POST", "path": "/", "form": {"view": ["summary"]}}
+                ]
+            for item in manifest["action_templates"]:
+                item["expected_side_effects"] = ["request_counters"]
+            manifest["template_reviews"] = [
+                {
+                    "lab_id": manifest["lab_id"],
+                    "lab_revision": manifest["revision"],
+                    "template_id": item["template_id"],
+                    "template_revision": item["revision"],
+                    "review_reference": item["review_reference"],
+                    "template_sha256": ActionTemplate.model_validate(item).review_digest(),
+                    "incidental_effects": item["expected_side_effects"],
+                }
+                for item in manifest["action_templates"]
+                if item["enabled"]
+            ]
             lab_path.write_text(json.dumps(manifest))
+            fixture = deployment_file.parent / "read_only_fixture"
+            fixture.mkdir()
+            database = fixture / "business.sqlite"
+            app = fixture / "app.txt"
+            config = fixture / "service.toml"
+            app.write_text("fixture application")
+            config.write_text("mode = 'read_only'\n")
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE business (name TEXT)")
+                connection.execute("INSERT INTO business VALUES (?)", ("sample",))
+
+            def respond(path: str) -> tuple[int, dict[str, str], bytes]:
+                with sqlite3.connect(database) as connection:
+                    if path == "/delete":
+                        connection.execute("DELETE FROM business")
+                    data = connection.execute("SELECT name FROM business").fetchone()
+                return 200, {"content-type": "text/plain"}, str(data).encode()
+
+            if case in {"allowed", "read_post", "write"}:
+                allowed.dynamic = respond
+            before = protected_snapshot(fixture)
             if case == "redirect":
                 allowed.routes["/?view=summary"] = (302, {"location": "/unlisted"}, b"")
             if case == "browser_subrequest":
@@ -474,6 +541,14 @@ def test_live_graph_template_authorization(deployment_file: Path, case: str) -> 
                 },
             }
 
+            if case == "read_post":
+                prepared["tool"] = {
+                    "kind": "http",
+                    "method": "POST",
+                    "url": allowed.origin + "/",
+                    "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+                    "body": "view=summary",
+                }
             if browser:
                 prepared["tool"] = {
                     "kind": "browser",
@@ -511,7 +586,8 @@ def test_live_graph_template_authorization(deployment_file: Path, case: str) -> 
             outcome = await graph.execute(state)
             assert outcome.execution_mode == "live"
             assert not denied.requests
-            if case in {"allowed", "browser"}:
+            assert protected_snapshot(fixture) == before
+            if case in {"allowed", "browser", "read_post"}:
                 assert outcome.termination_reason.value == "task_exhausted"
                 assert outcome.requests_started == len(allowed.requests) >= 1
                 assert not outcome.policy_denials

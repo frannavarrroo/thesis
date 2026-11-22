@@ -306,3 +306,27 @@ Only URL-encoded form bodies are accepted. The gate validates the prepared actio
 and checks each effective request before reservation. Denials retain the template
 identity and earlier captures. Low-level transport fixtures exercise the separate
 SC-01 boundary directly. SC-05 covers review and verification of side effects.
+
+## Read-only template review (SC-05)
+
+Before enabling a template, review the registered fixture’s endpoint behavior,
+browser steps, and every allowed parameter value. Exclude persistent writes,
+destructive queries, executable uploads, and command execution. Record the lab
+ID and revision, template ID and revision, review reference, and declared
+incidental effects in the lab manifest’s `template_reviews` list. Supported
+effects are `lab_logs`, `session_creation`, `authentication_cookies`, and
+`request_counters`. An empty list declares no incidental effects.
+
+Use `ActionTemplate.review_digest()` to obtain `template_sha256` after reviewing
+the validated template. The digest covers the complete template record except
+the enable switch. Inspection rejects enabled templates with missing or stale
+reviews. Re-review when the lab behavior or template changes, and update the
+record only after verifying the revised fixture. The digest identifies what was
+reviewed. The review reference identifies the reviewer’s evidence.
+
+The synthetic integration fixture starts from a new SQLite database, application
+file, and service configuration. It compares file names, content hashes, and
+permission modes after execution. The database hash covers its records and
+schema. The GET and form POST use the same read-only lookup and declare only
+request counters. The excluded write endpoint must receive zero requests.
+Harness evidence and reports are outside the protected fixture directory.
