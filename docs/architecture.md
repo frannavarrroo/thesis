@@ -355,3 +355,19 @@ with a new run ID and fresh counters. The HTTP transport only follows redirects
 explicitly and never retries a failed request. A process killed during a request
 emits no terminal outcome. A later invocation has no prior in-flight request to
 resume. An independent plan may still choose the same operation under ST-09.
+
+## Rejected model output (AR-03)
+
+The controller validates stage schemas and run-local references before accepting a
+model decision. It rejects duplicate JSON keys, unresolved planner evidence or
+retry references, and interpretation evidence outside the current tool result.
+The rejection path removes the raw response from message history and preserves it
+in a private file within the configured artifact directory. Relative directories
+resolve from the deployment file. Terminal outcomes expose artifact metadata in
+`rejected_outputs`, including the stage, invocation ID, relative filename, hash,
+and byte count. These files can contain arbitrary model text. They are diagnostic
+material outside the target evidence index and flag matcher.
+
+A rejected response ends the run with `invalid_output`. If the local write fails,
+the outcome reports `rejected_output_storage_failed` without an artifact reference.
+The CLI exits unsuccessfully in both cases.

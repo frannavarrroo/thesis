@@ -39,6 +39,7 @@ from ctf_harness.ports import (
     ToolPort,
     ToolTimeoutError,
 )
+from ctf_harness.rejected_output import RejectedOutputArtifact, check_json, save_rejected_output
 from ctf_harness.runtime import RunOutcome
 from ctf_harness.scope import PolicyViolation
 from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
@@ -377,6 +378,21 @@ class _Controller:
         )
         return _commit(state, messages=(*state.messages, *messages, reply)), response.content
 
+    def reject_model_output(
+        self, data: _GraphState, state: RunState, stage: Stage, invocation: str, output: str
+    ) -> _GraphState:
+        state = _commit(state, messages=state.messages[:-1])
+        try:
+            artifact = save_rejected_output(state, stage, invocation, output)
+        except (OSError, ValueError):
+            failed = self.failure(data, state, stage, invalid=True)
+            failed["snapshot"] = _event(
+                failed["snapshot"], "error", node=stage, code="rejected_output_storage_failed"
+            )
+            return failed
+        state = _event(state, "rejected_output", **artifact.model_dump(mode="json"))
+        return self.failure(data, state, stage, invalid=True)
+
     async def plan(self, data: _GraphState) -> _GraphState:
         try:
             state, invocation = self.start(data, "planner")
@@ -391,14 +407,24 @@ class _Controller:
         except Exception:
             return self.failure(data, state, "planner", invalid=False)
         try:
+            check_json(output)
             decision = _planner.validate_json(output)
-        except ValidationError:
-            return self.failure(data, state, "planner", invalid=True)
+            if isinstance(decision, PlanTask):
+                proposal = decision.task
+                evidence_ids = {item.evidence_id for item in state.evidence_index}
+                task_ids = {item.task_id for item in state.tasks}
+                if (
+                    state.active_task_id is not None
+                    or not set(proposal.evidence_dependencies) <= evidence_ids
+                    or (proposal.retry_of is None) != (proposal.retry_reason is None)
+                    or (proposal.retry_of is not None and proposal.retry_of not in task_ids)
+                ):
+                    raise ValueError("unresolved planner references")
+        except ValueError:
+            return self.reject_model_output(data, state, "planner", invocation, output)
         if isinstance(decision, TaskExhausted):
             ended = self.end(data, state, "planner", "planner")
             return {**ended, "exhausted": True}
-        if state.active_task_id is not None:
-            return self.failure(data, state, "planner", invalid=True)
         task = TaskRecord(
             task_id=f"task-{len(state.tasks) + 1}",
             creation_iteration=state.iterations_used,
@@ -443,12 +469,13 @@ class _Controller:
         except Exception:
             return self.failure(data, state, "worker_prepare", invalid=False)
         try:
+            check_json(output)
             prepared = WorkerPreparation.model_validate_json(output)
             expected = "http" if task.proposal.worker == Worker.HTTP else "browser"
             if prepared.task_id != task.task_id or prepared.tool.kind != expected:
                 raise ValueError("mismatched preparation")
         except (ValidationError, ValueError):
-            return self.failure(data, state, "worker_prepare", invalid=True)
+            return self.reject_model_output(data, state, "worker_prepare", invocation, output)
         state = _task_update(state, status=TaskStatus.PREPARED, tool_specification=prepared.tool)
         return self.end(data, state, "worker_prepare", "tool")
 
@@ -619,11 +646,13 @@ class _Controller:
         except Exception:
             return self.failure(data, state, "worker_interpret", invalid=False)
         try:
+            check_json(output)
             result = WorkerResult.model_validate_json(output)
-            if result.task_id != task.task_id:
+            committed_ids = set(task.tool_result.evidence_ids) if task.tool_result else set()
+            if result.task_id != task.task_id or not set(result.evidence_ids) <= committed_ids:
                 raise ValueError("mismatched interpretation")
         except (ValidationError, ValueError):
-            return self.failure(data, state, "worker_interpret", invalid=True)
+            return self.reject_model_output(data, state, "worker_interpret", invocation, output)
         state = _task_update(state, status=TaskStatus.COMPLETED, assessment=result)
         state = _commit(state, active_task_id=None, last_worker_result=result)
         return self.end(data, state, "worker_interpret", "planner")
@@ -662,6 +691,11 @@ class _Controller:
             iterations_used=state.iterations_used,
             requests_started=state.requests_started,
             execution_mode=self.execution_mode,
+            rejected_outputs=tuple(
+                RejectedOutputArtifact.model_validate(event.details)
+                for event in state.execution_events
+                if event.kind == "rejected_output"
+            ),
             evidence_storage_failed=any(
                 event.kind == "evidence_storage_failed" for event in state.execution_events
             ),

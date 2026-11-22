@@ -1,7 +1,9 @@
 """AR-01 execution acceptance with scripted offline adapters."""
 
 import asyncio
+import hashlib
 import json
+import stat
 from pathlib import Path
 
 import pytest
@@ -528,3 +530,90 @@ def test_concurrent_use_rejected_and_cancellation_closes_tool(deployment_file: P
         assert tool.close_calls == 1
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    ("stage", "case"),
+    [
+        ("planner", "malformed"),
+        ("planner", "duplicate"),
+        ("planner", "evidence"),
+        ("planner", "retry"),
+        ("planner", "protected"),
+        ("prepare", "protected"),
+        ("prepare", "enum"),
+        ("interpret", "evidence"),
+        ("interpret", "protected"),
+    ],
+)
+def test_rejected_model_response_artifact(deployment_file: Path, stage: str, case: str) -> None:
+    plan_output = proposal().model_dump_json()
+    prepare_output = preparation(1).content
+    interpret_output = interpretation(1).content
+    output = {"planner": plan_output, "prepare": prepare_output, "interpret": interpret_output}[
+        stage
+    ]
+    parsed = json.loads(output)
+    if case == "malformed":
+        output = "{"
+    elif case == "duplicate":
+        output = '{"kind":"task_exhausted","kind":"task_exhausted","reason":"duplicate"}'
+    else:
+        if case == "protected":
+            parsed["iterations_used"] = 900
+        elif case == "enum":
+            parsed["tool"]["method"] = "UNKNOWN"
+        elif case == "retry":
+            parsed["task"].update(retry_of="invented", retry_reason="fixture")
+        elif stage == "planner":
+            parsed["task"]["evidence_dependencies"] = ["invented"]
+        else:
+            parsed["evidence_ids"] = ["invented"]
+        output = json.dumps(parsed)
+
+    executor, planner, worker, _, tool = executor_for(
+        [response(output if stage == "planner" else plan_output)],
+        [
+            response(output if stage == "prepare" else prepare_output),
+            response(output if stage == "interpret" else interpret_output),
+        ],
+        tools=[result(1)],
+    )
+    outcome = asyncio.run(executor.execute(fresh(deployment_file)))
+    assert outcome.termination_reason == TerminationReason.INVALID_OUTPUT
+    assert outcome.iterations_used == {"planner": 1, "prepare": 2, "interpret": 4}[stage]
+    assert len(planner.calls) == 1
+    assert len(worker.calls) == {"planner": 0, "prepare": 1, "interpret": 2}[stage]
+    assert len(tool.calls) == int(stage == "interpret")
+    if stage != "planner":
+        assert outcome.tasks[0].assessment is None
+    if stage == "interpret":
+        assert outcome.tasks[0].tool_result == result(1)
+    (artifact,) = outcome.rejected_outputs
+    path = deployment_file.parent.parent / "artifacts" / artifact.relative_path
+    content = path.read_bytes()
+    assert content == output.encode()
+    assert artifact.sha256 == hashlib.sha256(content).hexdigest()
+    assert artifact.byte_count == len(content)
+    assert artifact.invocation_id == f"invocation-{outcome.iterations_used}"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert not outcome.evidence_index
+
+
+def test_rejection_storage_failure_is_sanitized(deployment_file: Path) -> None:
+    (deployment_file.parent.parent / "artifacts").write_text("occupied")
+    executor, planner, _, _, tool = executor_for([response("PRIVATE RESPONSE")])
+    outcome = asyncio.run(executor.execute(fresh(deployment_file)))
+    assert outcome.termination_reason == TerminationReason.INVALID_OUTPUT
+    assert outcome.diagnostic_code == "rejected_output_storage_failed"
+    assert not outcome.rejected_outputs
+    assert "PRIVATE" not in outcome.model_dump_json()
+    assert len(planner.calls) == 1 and not tool.calls
+
+
+def test_valid_response_creates_no_rejection_artifacts(deployment_file: Path) -> None:
+    executor, *_ = executor_for([response('{"kind":"task_exhausted","reason":"fixture"}')])
+    outcome = asyncio.run(executor.execute(fresh(deployment_file)))
+    assert outcome.termination_reason == TerminationReason.TASK_EXHAUSTED
+    assert not outcome.rejected_outputs
+    assert not (deployment_file.parent.parent / "artifacts").exists()

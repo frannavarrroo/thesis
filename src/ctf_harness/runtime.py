@@ -12,6 +12,7 @@ from ctf_harness.contracts.evidence import (
 )
 from ctf_harness.contracts.run import RunInputs, RunState
 from ctf_harness.contracts.tasks import TaskRecord
+from ctf_harness.rejected_output import RejectedOutputArtifact
 
 
 class RunOutcome(Record):
@@ -26,6 +27,7 @@ class RunOutcome(Record):
     iterations_used: Counter
     requests_started: Counter
     execution_mode: Literal["mock", "live"]
+    rejected_outputs: tuple[RejectedOutputArtifact, ...] = ()
     evidence_storage_failed: bool = False
     diagnostic_code: Identifier | None = None
     tasks: tuple[TaskRecord, ...] = ()
