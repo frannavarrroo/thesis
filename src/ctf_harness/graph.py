@@ -564,6 +564,8 @@ class _Controller:
             evidence_index=(*state.evidence_index, *(item.metadata for item in collector.evidence)),
             flag_matches=(*state.flag_matches, *collector.matches),
         )
+        if collector.evidence_storage_failed:
+            state = _event(state, "evidence_storage_failed", invocation_id=invocation)
         if collector.matching_incomplete:
             state = _event(state, "matching_incomplete", invocation_id=invocation)
         for request in collector.requests:
@@ -660,6 +662,9 @@ class _Controller:
             iterations_used=state.iterations_used,
             requests_started=state.requests_started,
             execution_mode=self.execution_mode,
+            evidence_storage_failed=any(
+                event.kind == "evidence_storage_failed" for event in state.execution_events
+            ),
             diagnostic_code=str(errors[-1].details["code"]) if errors else None,
             tasks=state.tasks,
             evidence_index=state.evidence_index,

@@ -342,3 +342,16 @@ reference. The origin is recorded as the affected location because the evidence
 metadata does not identify a specific endpoint. This helper returns a finding to
 its caller for review and has no dispatch interface. Confirmation and live fixture
 acceptance remain open.
+
+## Failure reporting and restart (AR-08)
+
+Tool failures settle accepted captures before the AR-05 guard and end the run
+without retrying the tool or starting interpretation. An evidence persistence
+failure marks the outcome with `evidence_storage_failed` and gives the CLI exit
+code 1, even when an already grounded flag wins termination precedence.
+
+The graph runs without a checkpointer or recovery queue. Each invocation starts
+with a new run ID and fresh counters. The HTTP transport only follows redirects
+explicitly and never retries a failed request. A process killed during a request
+emits no terminal outcome. A later invocation has no prior in-flight request to
+resume. An independent plan may still choose the same operation under ST-09.

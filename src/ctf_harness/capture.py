@@ -55,6 +55,7 @@ class CaptureCollector:
         self.evidence: list[EvidenceWrite] = []
         self.matches: list[FlagMatch] = []
         self.errors: list[str] = []
+        self.evidence_storage_failed = False
         self.request_ids = {record.request_id for record in state.request_records}
         self.evidence_ids = {item.evidence_id for item in state.evidence_index}
         self.sealed = False
@@ -144,6 +145,7 @@ class CaptureCollector:
         try:
             self.store.append(item.model_copy(deep=True))
         except Exception:
+            self.evidence_storage_failed = True
             self.reject("evidence_store_failed")
         self.evidence_ids.add(metadata.evidence_id)
         self.evidence.append(item)

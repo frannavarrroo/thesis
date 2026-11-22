@@ -7,6 +7,7 @@ import sqlite3
 import ssl
 import stat
 import subprocess
+import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -740,5 +741,126 @@ def test_browser_abort_reaps_worker_during_active_relay(deployment_file: Path) -
                 if not operation.done():
                     operation.cancel()
                 await tool.close()
+
+    asyncio.run(exercise())
+
+
+def test_killed_request_is_not_replayed(deployment_file: Path) -> None:
+    script = """
+import json
+import os
+import sys
+from ctf_harness.cli import main
+from ctf_harness.graph import GraphRunExecutor
+from ctf_harness.ports import ModelResponse
+from ctf_harness.testing.scripted_model import ScriptedModel
+from ctf_harness.transports.http import ScopedHTTPTransport
+from ctf_harness.transports.tool import ScopedTool
+
+origin, deployment, action = sys.argv[1:]
+os.environ["CTF_HARNESS_CONFIG"] = deployment
+def response(data):
+    return ModelResponse(content=json.dumps(data), model_id="fixture", usage={})
+
+if action == "request":
+    plans = [response({
+        "kind": "task", "phase": "reconnaissance", "transition_reason": "fixture",
+        "objective": "read fixture", "task": {
+            "worker": "HTTPWorker", "vulnerability_class": "reconnaissance",
+            "template_id": "read", "template_revision": "1", "inputs": {},
+            "evidence_dependencies": [],
+        },
+    })]
+    preparation = [response({
+        "task_id": "task-1",
+        "tool": {"kind": "http", "method": "GET", "url": origin + "/stall", "headers": {}},
+    })]
+else:
+    plans = [response({"kind": "task_exhausted", "reason": "fresh fixture run"})]
+    preparation = []
+graph = GraphRunExecutor(
+    planner=ScriptedModel(plans), http_worker=ScriptedModel(preparation),
+    browser_worker=ScriptedModel([]), tool=ScopedTool(ScopedHTTPTransport(origin)),
+    execution_mode="live",
+)
+class RecordRunID:
+    async def execute(self, state):
+        print(state.run_id, file=sys.stderr, flush=True)
+        return await graph.execute(state)
+raise SystemExit(main([
+    "run", "--target-url", origin, "--max-iterations", "20", "--flag-regex", "FLAG",
+], executor=RecordRunID()))
+"""
+
+    async def exercise() -> None:
+        async with server() as fixture:
+            path = deployment_file.parent.parent / "manifests/labs/example.json"
+            manifest = json.loads(path.read_text())
+            template = ActionTemplate.model_validate(
+                {
+                    "template_id": "read",
+                    "revision": "1",
+                    "description": "Read fixture",
+                    "methods": ["GET"],
+                    "endpoint_paths": ["/stall"],
+                    "parameter_constraints": {},
+                    "browser_steps": [],
+                    "expected_side_effects": ["request_counters"],
+                    "review_reference": "fixture review",
+                    "enabled": True,
+                    "request_rules": [{"method": "GET", "path": "/stall"}],
+                }
+            )
+            manifest["action_templates"] = [template.model_dump(mode="json")]
+            manifest["template_reviews"] = [
+                {
+                    "lab_id": manifest["lab_id"],
+                    "lab_revision": manifest["revision"],
+                    "template_id": "read",
+                    "template_revision": "1",
+                    "review_reference": "fixture review",
+                    "template_sha256": template.review_digest(),
+                    "incidental_effects": ["request_counters"],
+                }
+            ]
+            path.write_text(json.dumps(manifest))
+            run_state(deployment_file, fixture.origin)
+
+            async def spawn(action: str) -> asyncio.subprocess.Process:
+                return await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    "-c",
+                    script,
+                    fixture.origin,
+                    str(deployment_file),
+                    action,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+
+            first = await spawn("request")
+            try:
+                await asyncio.wait_for(fixture.received.wait(), 10)
+            finally:
+                if first.returncode is None:
+                    first.kill()
+                stdout, stderr = await asyncio.wait_for(first.communicate(), 5)
+            assert first.returncode is not None and first.returncode < 0
+            assert not stdout
+            first_id = stderr.decode().strip()
+            assert first_id
+            second = await spawn("exhaust")
+            try:
+                stdout, stderr = await asyncio.wait_for(second.communicate(), 10)
+            finally:
+                if second.returncode is None:
+                    second.kill()
+                    await second.wait()
+            assert second.returncode == 0, stderr.decode()
+            outcome = json.loads(stdout)
+            assert outcome["run_id"] == stderr.decode().strip() != first_id
+            assert outcome["termination_reason"] == "task_exhausted"
+            assert outcome["requests_started"] == 0
+            assert fixture.requests == [("GET", "/stall", b"")]
 
     asyncio.run(exercise())

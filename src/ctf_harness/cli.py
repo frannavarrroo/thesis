@@ -66,7 +66,8 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
         print(outcome.model_dump_json(indent=2))
         return (
             1
-            if outcome.termination_reason
+            if outcome.evidence_storage_failed
+            or outcome.termination_reason
             in {
                 TerminationReason.FATAL_ERROR,
                 TerminationReason.INVALID_OUTPUT,

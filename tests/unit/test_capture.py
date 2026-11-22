@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from ctf_harness.capture import CaptureError
+from ctf_harness.cli import main
 from ctf_harness.config import inspect_configuration
 from ctf_harness.contracts.enums import TaskStatus, TerminationReason, Worker
 from ctf_harness.contracts.evidence import (
@@ -585,3 +586,36 @@ def test_uncaptured_evidence_reference_cannot_be_committed(deployment_file: Path
 
 async def _dispatch() -> None:
     pass
+
+
+def test_storage_failure_with_flag_exits_unsuccessfully(
+    deployment_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    executor, _, planner, worker, tool, _ = setup_graph(
+        deployment_file,
+        [request(), evidence(), evidence("e-2")],
+        matcher=ScriptedFlagMatcher({"e-1": (match(),)}),
+        store=FailingStore(),
+    )
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
+    assert (
+        main(
+            [
+                "run",
+                "--target-url",
+                "http://example.invalid:8080",
+                "--max-iterations",
+                "20",
+                "--flag-regex",
+                "FLAG",
+            ],
+            executor=executor,
+        )
+        == 1
+    )
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["termination_reason"] == "flag_found"
+    assert outcome["evidence_storage_failed"] is True
+    assert outcome["flag_matches"][0]["evidence_id"] == "e-1"
+    assert outcome["requests_started"] == 1
+    assert len(planner.calls) == len(worker.calls) == tool.calls == tool.close_calls == 1

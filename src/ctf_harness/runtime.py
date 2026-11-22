@@ -26,6 +26,7 @@ class RunOutcome(Record):
     iterations_used: Counter
     requests_started: Counter
     execution_mode: Literal["mock", "live"]
+    evidence_storage_failed: bool = False
     diagnostic_code: Identifier | None = None
     tasks: tuple[TaskRecord, ...] = ()
     evidence_index: tuple[EvidenceMetadata, ...] = ()
