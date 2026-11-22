@@ -18,7 +18,7 @@ from ctf_harness.capture import CaptureCollector
 from ctf_harness.config import Limits
 from ctf_harness.contracts.enums import RunStatus, TaskStatus, TerminationReason, Worker
 from ctf_harness.contracts.evidence import ExecutionEvent, MessageRecord, RequestAttempt
-from ctf_harness.contracts.run import RunState
+from ctf_harness.contracts.run import NONTERMINAL_TASKS, RunState, validate_transition
 from ctf_harness.contracts.tasks import (
     PlannerDecision,
     PlanTask,
@@ -59,7 +59,9 @@ class _GraphState(TypedDict):
 
 
 def _commit(state: RunState, **updates: object) -> RunState:
-    return RunState.model_validate(state.model_dump() | updates)
+    updated = RunState.model_validate(state.model_dump() | updates)
+    validate_transition(state, updated)
+    return updated
 
 
 def _event(state: RunState, kind: str, **details: JsonValue) -> RunState:
@@ -81,8 +83,14 @@ def _active(state: RunState) -> TaskRecord:
 def _task_update(state: RunState, **updates: object) -> RunState:
     task = _active(state)
     replacement = TaskRecord.model_validate(task.model_dump() | updates)
+    snapshot_updates: dict[str, object] = {}
+    if replacement.status not in NONTERMINAL_TASKS:
+        snapshot_updates["active_task_id"] = None
+    if replacement.status == TaskStatus.COMPLETED:
+        snapshot_updates["last_worker_result"] = replacement.assessment
     return _commit(
         state,
+        **snapshot_updates,
         tasks=tuple(replacement if item.task_id == task.task_id else item for item in state.tasks),
     )
 
@@ -654,7 +662,6 @@ class _Controller:
         except (ValidationError, ValueError):
             return self.reject_model_output(data, state, "worker_interpret", invocation, output)
         state = _task_update(state, status=TaskStatus.COMPLETED, assessment=result)
-        state = _commit(state, active_task_id=None, last_worker_result=result)
         return self.end(data, state, "worker_interpret", "planner")
 
     async def report(self, data: _GraphState) -> _GraphState:
@@ -662,14 +669,9 @@ class _Controller:
         reason = state.termination_reason
         assert reason is not None
         if state.active_task_id:
-            task = _active(state)
-            if task.status not in {TaskStatus.REJECTED, TaskStatus.FAILED}:
-                state = _task_update(
-                    state,
-                    status=TaskStatus.INTERRUPTED,
-                    interruption_reason=reason.value,
-                )
-            state = _commit(state, active_task_id=None)
+            state = _task_update(
+                state, status=TaskStatus.INTERRUPTED, interruption_reason=reason.value
+            )
         # Close before local reporting. Cleanup failures cannot look like normal completion.
         try:
             await self.close()

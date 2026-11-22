@@ -615,12 +615,10 @@ def test_live_request_budget_rejects_extra_redirect(deployment_file: Path) -> No
     async def exercise() -> None:
         async with server() as allowed:
             allowed.routes["/"] = (302, {"location": "/again"}, b"")
-            state = run_state(deployment_file, allowed.origin).model_copy(
-                update={"active_task_id": "task-1"}
-            )
-            data = state.model_dump()
+            data = run_state(deployment_file, allowed.origin).model_dump()
             data["config"]["deployment"]["limits"]["target_requests_per_run"] = 1
-            state = RunState.model_validate(data)
+            # The standalone transport fixture supplies a synthetic capture owner.
+            state = RunState.model_validate(data).model_copy(update={"active_task_id": "task-1"})
             tool = ScopedTool(ScopedHTTPTransport(allowed.origin))
             matcher = ScriptedFlagMatcher()
             supervisor = Supervisor(state.config.deployment.limits, tool, matcher)

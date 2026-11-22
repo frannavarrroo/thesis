@@ -31,7 +31,7 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 
 | Module boundary | Planned responsibility |
 | --- | --- |
-| Controller extensions | Complete live policy signals and cross-state references; offline async supervision exists. |
+| Controller extensions | Complete live policy signals; snapshot validation and offline async supervision exist. |
 | Planner/workers | LangChain-backed typed proposals and prepare/interpret stages. |
 | Policy extensions | Canonical fingerprints and retries. |
 | Transport/runtime extensions | Provider isolation, shared sessions and full policy; scoped HTTP/Playwright transport exists. |
@@ -51,7 +51,7 @@ The versioned `RunOutcome` is a minimal interface result, separate from future
 RP-01/RP-02 reporting; its status is always `finished`. It records run/input/lab
 identity, termination reason, counters, execution mode, a nullable diagnostic, task
 records, evidence metadata, started-request records, and flag matches.
-Complete state-transition and cross-reference enforcement remains deferred. Regex preflight uses
+Regex preflight uses
 Python `re` without extra flags in an isolated stdlib-only subprocess, passing
 pattern text through JSON stdin. Compilation and `search("")` share the configured
 `regex_seconds` worker budget, including startup. A match on the empty string is
@@ -268,7 +268,7 @@ recursion limit is separate from the explicitly defined node-start counter.
   resources to task context without exposing credentials to prompts.
 
 The graph enforces its own one-task lifecycle, legal routing and iteration budget.
-Complete cross-state references, deduplication, claim
+Deduplication, claim
 support, real regex matching, and secret-safe prompt projection remain deferred.
 Schema validation alone does not establish those properties.
 
@@ -371,3 +371,17 @@ material outside the target evidence index and flag matcher.
 A rejected response ends the run with `invalid_output`. If the local write fails,
 the outcome reports `rejected_output_storage_failed` without an artifact reference.
 The CLI exits unsuccessfully in both cases.
+
+## Run state invariants (ST-01)
+
+`RunState` validates ledger IDs, run-local references, request counts, and the
+relationship between the active-task pointer and task status. Reporting and
+finished snapshots require a termination reason and closed tasks. The graph also
+validates each transition against the previous snapshot, including task lifecycle,
+immutable run identity and configuration, and monotonic counters.
+
+Task closure clears the active pointer in the same commit. Successful
+interpretation commits the assessment and last worker result together. Model
+stage schemas restrict field ownership. Snapshot validation checks reference
+integrity within the run, while catalogue resolution and evidence sufficiency
+have their own validation boundaries.

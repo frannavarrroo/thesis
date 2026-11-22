@@ -7,12 +7,12 @@ import stat
 from pathlib import Path
 
 import pytest
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from ctf_harness.cli import main
 from ctf_harness.config import inspect_configuration
 from ctf_harness.contracts.enums import Phase, RunStatus, TaskStatus, TerminationReason, Worker
-from ctf_harness.contracts.run import RunInputs, RunState, initial_state
+from ctf_harness.contracts.run import RunInputs, RunState, initial_state, validate_transition
 from ctf_harness.contracts.tasks import PlanTask, TaskProposal, ToolResult
 from ctf_harness.graph import GraphRunExecutor
 from ctf_harness.ports import ModelRequest, ModelResponse, ToolCapturePort, ToolExecution
@@ -617,3 +617,60 @@ def test_valid_response_creates_no_rejection_artifacts(deployment_file: Path) ->
     assert outcome.termination_reason == TerminationReason.TASK_EXHAUSTED
     assert not outcome.rejected_outputs
     assert not (deployment_file.parent.parent / "artifacts").exists()
+
+
+def planned_snapshot(deployment_file: Path) -> dict[str, JsonValue]:
+    state = fresh(deployment_file).model_dump(mode="json")
+    plan = proposal()
+    state.update(
+        iterations_used=1,
+        active_task_id="task-1",
+        tasks=[
+            {
+                "task_id": "task-1",
+                "creation_iteration": 1,
+                "phase": plan.phase.value,
+                "objective": plan.objective,
+                "proposal": plan.task.model_dump(mode="json"),
+                "context_fingerprint": "0" * 64,
+                "action_fingerprint": "0" * 64,
+            }
+        ],
+    )
+    return state
+
+
+@pytest.mark.parametrize("case", ["dangling", "multiple", "unfinished", "request_counter"])
+def test_invalid_serialized_snapshot(deployment_file: Path, case: str) -> None:
+    data = planned_snapshot(deployment_file)
+    if case == "dangling":
+        data["active_task_id"] = "missing"
+    elif case == "multiple":
+        tasks = data["tasks"]
+        assert isinstance(tasks, list) and isinstance(tasks[0], dict)
+        tasks.append({**tasks[0], "task_id": "task-2"})
+    elif case == "unfinished":
+        data.update(status="finished", termination_reason="fatal_error")
+    else:
+        data["requests_started"] = 1
+    with pytest.raises(ValidationError):
+        RunState.model_validate_json(json.dumps(data))
+
+
+@pytest.mark.parametrize("case", ["counter", "skip", "identity"])
+def test_illegal_controller_transition(deployment_file: Path, case: str) -> None:
+    data = planned_snapshot(deployment_file)
+    before = RunState.model_validate(data)
+    if case == "counter":
+        data["iterations_used"] = 0
+    elif case == "identity":
+        data["run_id"] = "different"
+    else:
+        tasks = data["tasks"]
+        assert isinstance(tasks, list) and isinstance(tasks[0], dict)
+        tasks[0].update(
+            status="executing", tool_specification=json.loads(preparation(1).content)["tool"]
+        )
+    after = RunState.model_validate(data)
+    with pytest.raises(ValueError):
+        validate_transition(before, after)

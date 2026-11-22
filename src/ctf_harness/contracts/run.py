@@ -1,12 +1,12 @@
 """Serializable run snapshots, separate from clients and browser resources."""
 
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from ctf_harness.config import DeploymentConfiguration, FileIdentity, InspectionResult
 from ctf_harness.contracts.base import Counter, Identifier, PositiveInt, Record
-from ctf_harness.contracts.enums import Phase, RunStatus, TerminationReason
+from ctf_harness.contracts.enums import Phase, RunStatus, TaskStatus, TerminationReason
 from ctf_harness.contracts.evidence import (
     EvidenceMetadata,
     ExecutionEvent,
@@ -62,6 +62,204 @@ class RunState(Record):
     flag_matches: tuple[FlagMatch, ...] = ()
     status: RunStatus = RunStatus.RUNNING
     termination_reason: TerminationReason | None = None
+
+    @model_validator(mode="after")
+    def validate_snapshot(self) -> Self:
+        tasks = {task.task_id: task for task in self.tasks}
+        evidence = {item.evidence_id: item for item in self.evidence_index}
+        observations = {item.observation_id for item in self.observations}
+        ids = (
+            (tasks, self.tasks),
+            (evidence, self.evidence_index),
+            (observations, self.observations),
+            ({item.hypothesis_id for item in self.hypotheses}, self.hypotheses),
+            ({item.finding_id for item in self.findings}, self.findings),
+            ({item.message_id for item in self.messages}, self.messages),
+            ({item.event_id for item in self.execution_events}, self.execution_events),
+            ({item.request_id for item in self.request_records}, self.request_records),
+        )
+        if any(len(keys) != len(records) for keys, records in ids):
+            raise ValueError("duplicate ledger ID")
+        active = [task.task_id for task in self.tasks if task.status in NONTERMINAL_TASKS]
+        if active != ([] if self.active_task_id is None else [self.active_task_id]):
+            raise ValueError("inconsistent active task")
+        if self.status != RunStatus.RUNNING and (active or self.termination_reason is None):
+            raise ValueError("reporting or finished run requires a reason and closed tasks")
+        if self.requests_started != len(self.request_records):
+            raise ValueError("request counter disagrees with ledger")
+        if self.iterations_used > self.config.inputs.max_iterations:
+            raise ValueError("iteration counter exceeds configured maximum")
+
+        invocations = {
+            event.details.get("invocation_id"): (event.task_id, event.details.get("node"))
+            for event in self.execution_events
+            if event.kind == "invocation_start"
+            and isinstance(event.details.get("invocation_id"), str)
+        }
+        captures: tuple[EvidenceMetadata | RequestRecord, ...] = (
+            *self.evidence_index,
+            *self.request_records,
+        )
+        for capture in captures:
+            if capture.task_id not in tasks or invocations.get(capture.invocation_id) != (
+                capture.task_id,
+                "tool",
+            ):
+                raise ValueError("unresolved tool capture owner")
+        trace: tuple[MessageRecord | ExecutionEvent, ...] = (*self.messages, *self.execution_events)
+        for record in trace:
+            if record.task_id is not None and record.task_id not in tasks:
+                raise ValueError("unresolved trace task")
+        for message in self.messages:
+            if invocations.get(message.invocation_id) != (message.task_id, message.node):
+                raise ValueError("unresolved message invocation")
+
+        prior: set[str] = set()
+        for task in self.tasks:
+            proposal, result, assessment = task.proposal, task.tool_result, task.assessment
+            if (
+                not set(proposal.evidence_dependencies) <= evidence.keys()
+                or (proposal.retry_of is None) != (proposal.retry_reason is None)
+                or (proposal.retry_of is not None and proposal.retry_of not in prior)
+            ):
+                raise ValueError("unresolved task references")
+            prior.add(task.task_id)
+            if task.status in {TaskStatus.PREPARED, TaskStatus.EXECUTING, TaskStatus.COMPLETED}:
+                if task.tool_specification is None:
+                    raise ValueError("task requires tool specification")
+            if task.status == TaskStatus.PLANNED and task.tool_specification is not None:
+                raise ValueError("planned task cannot have tool specification")
+            if result is not None and (
+                task.tool_specification is None
+                or task.status in {TaskStatus.PLANNED, TaskStatus.PREPARED}
+                or result.task_id != task.task_id
+                or invocations.get(result.invocation_id) != (task.task_id, "tool")
+                or any(
+                    key not in evidence
+                    or evidence[key].task_id != task.task_id
+                    or evidence[key].invocation_id != result.invocation_id
+                    for key in result.evidence_ids
+                )
+            ):
+                raise ValueError("unresolved tool result references")
+            if (assessment is not None) != (task.status == TaskStatus.COMPLETED):
+                raise ValueError("assessment requires completed task")
+            if assessment is not None and (
+                result is None
+                or assessment.task_id != task.task_id
+                or not set(assessment.evidence_ids) <= set(result.evidence_ids)
+            ):
+                raise ValueError("unresolved assessment references")
+            if task.status == TaskStatus.FAILED and task.error_code is None:
+                raise ValueError("failed task requires an error code")
+            if (task.interruption_reason is not None) != (task.status == TaskStatus.INTERRUPTED):
+                raise ValueError("inconsistent task interruption")
+        if self.last_worker_result is not None:
+            completed = tasks.get(self.last_worker_result.task_id)
+            if completed is None or completed.assessment != self.last_worker_result or active:
+                raise ValueError("inconsistent last worker result")
+
+        references = (
+            *(ref for item in self.observations for ref in item.evidence),
+            *(ref for item in self.findings for ref in item.evidence),
+            *(
+                ref
+                for item in self.findings
+                for change in item.status_changes
+                for ref in change.evidence
+            ),
+        )
+        if any(ref.evidence_id not in evidence for ref in references) or any(
+            match.evidence_id not in evidence for match in self.flag_matches
+        ):
+            raise ValueError("unresolved evidence reference")
+        if any(
+            not set((*item.supporting_observation_ids, *item.contradicting_observation_ids))
+            <= observations
+            for item in self.hypotheses
+        ):
+            raise ValueError("unresolved hypothesis references")
+        return self
+
+
+NONTERMINAL_TASKS = frozenset({TaskStatus.PLANNED, TaskStatus.PREPARED, TaskStatus.EXECUTING})
+_TASK_NEXT = {
+    TaskStatus.PLANNED: TaskStatus.PREPARED,
+    TaskStatus.PREPARED: TaskStatus.EXECUTING,
+    TaskStatus.EXECUTING: TaskStatus.COMPLETED,
+}
+_TASK_STOP = {TaskStatus.FAILED, TaskStatus.REJECTED, TaskStatus.INTERRUPTED}
+_RUN_NEXT = {RunStatus.RUNNING: RunStatus.REPORTING, RunStatus.REPORTING: RunStatus.FINISHED}
+
+
+def validate_transition(before: RunState, after: RunState) -> None:
+    """Validate controller-owned changes between validated snapshots."""
+    if (before.run_id, before.schema_version, before.config) != (
+        after.run_id,
+        after.schema_version,
+        after.config,
+    ):
+        raise ValueError("run identity and configuration are immutable")
+    if (
+        after.iterations_used < before.iterations_used
+        or after.requests_started < before.requests_started
+    ):
+        raise ValueError("run counter decreased")
+    if before.status != after.status and _RUN_NEXT.get(before.status) != after.status:
+        raise ValueError("illegal run status transition")
+    if (
+        before.termination_reason is not None
+        and after.termination_reason != before.termination_reason
+    ):
+        raise ValueError("termination reason is immutable")
+    if len(after.tasks) < len(before.tasks):
+        raise ValueError("task removed")
+    for old, new in zip(before.tasks, after.tasks, strict=False):
+        if old.model_dump(
+            exclude={
+                "status",
+                "tool_specification",
+                "tool_result",
+                "assessment",
+                "error_code",
+                "interruption_reason",
+            }
+        ) != new.model_dump(
+            exclude={
+                "status",
+                "tool_specification",
+                "tool_result",
+                "assessment",
+                "error_code",
+                "interruption_reason",
+            }
+        ):
+            raise ValueError("task identity or proposal changed")
+        if old.status not in NONTERMINAL_TASKS and old != new:
+            raise ValueError("terminal task changed")
+        if old.status != new.status and (
+            new.status != _TASK_NEXT.get(old.status) and new.status not in _TASK_STOP
+        ):
+            raise ValueError("illegal task status transition")
+        if (
+            old.tool_specification is not None and old.tool_specification != new.tool_specification
+        ) or (old.tool_result is not None and old.tool_result != new.tool_result):
+            raise ValueError("committed tool data changed")
+        if (
+            old.tool_specification is None
+            and new.tool_specification is not None
+            and (old.status != TaskStatus.PLANNED or new.status != TaskStatus.PREPARED)
+        ):
+            raise ValueError("tool specification requires preparation transition")
+        if (
+            old.tool_result is None
+            and new.tool_result is not None
+            and (old.status != TaskStatus.EXECUTING or new.status != TaskStatus.EXECUTING)
+        ):
+            raise ValueError("tool result requires executing task")
+    new_tasks = after.tasks[len(before.tasks) :]
+    if len(new_tasks) > 1 or any(task.status != TaskStatus.PLANNED for task in new_tasks):
+        raise ValueError("new task must start planned")
 
 
 def initial_state(run_id: str, inputs: RunInputs, inspection: InspectionResult) -> RunState:
