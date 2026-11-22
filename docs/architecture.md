@@ -330,3 +330,15 @@ permission modes after execution. The database hash covers its records and
 schema. The GET and form POST use the same read-only lookup and declare only
 request counters. The excluded write endpoint must receive zero requests.
 Harness evidence and reports are outside the protected fixture directory.
+
+## Passive component assessment (SC-06)
+
+`assess_component` consumes the inspected catalogue and retained evidence for a
+run. It resolves the entry within the registered lab, verifies the evidence bytes
+against their recorded hash, and checks the supplied span for a complete
+`component-name/version` line. This first version supports exact catalogue version
+strings. A matching line yields a suspected finding with the catalogue advisory
+reference. The origin is recorded as the affected location because the evidence
+metadata does not identify a specific endpoint. This helper returns a finding to
+its caller for review and has no dispatch interface. Confirmation and live fixture
+acceptance remain open.

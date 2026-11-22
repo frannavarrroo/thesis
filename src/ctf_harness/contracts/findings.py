@@ -37,6 +37,8 @@ class Finding(Record):
     affected_endpoint: Identifier
     affected_parameter: Identifier | None
     component_id: Identifier | None
+    observed_version: Identifier | None = None
+    advisory_reference: Identifier | None = None
     status: FindingStatus
     evidence: Annotated[tuple[EvidenceReference, ...], Field(min_length=1)]
     validation_procedure_id: Identifier

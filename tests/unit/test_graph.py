@@ -230,8 +230,10 @@ def test_unsupported_worker_and_simultaneous_tasks(deployment_file: Path) -> Non
     valid = proposal().model_dump(mode="json")
     bad_worker = json.loads(json.dumps(valid))
     bad_worker["task"]["worker"] = ["HTTPWorker", "BrowserWorker"]
+    unsupported = json.loads(json.dumps(valid))
+    unsupported["task"]["vulnerability_class"] = "unsupported"
     simultaneous = {**valid, "tasks": [valid["task"], valid["task"]]}
-    for bad in [bad_worker, simultaneous, {**valid, "next": "tool"}]:
+    for bad in [bad_worker, unsupported, simultaneous, {**valid, "next": "tool"}]:
         executor, _, http, browser, tool = executor_for([response(json.dumps(bad))])
         state = asyncio.run(executor.run(fresh(deployment_file)))
         assert_terminal(state, TerminationReason.INVALID_OUTPUT)
