@@ -40,7 +40,7 @@ from ctf_harness.ports import (
     ToolPort,
     ToolTimeoutError,
 )
-from ctf_harness.prompts import build_planner_messages
+from ctf_harness.prompts import PromptContextOverflow, build_planner_messages
 from ctf_harness.rejected_output import RejectedOutputArtifact, check_json, save_rejected_output
 from ctf_harness.runtime import RunOutcome
 from ctf_harness.scope import PolicyViolation
@@ -292,8 +292,15 @@ class _Controller:
         *,
         invalid: bool,
         expired: OperationExpired | None = None,
+        failure_code: str | None = None,
     ) -> _GraphState:
-        code = expired.code if expired else "invalid_output" if invalid else "adapter_failed"
+        code = (
+            expired.code
+            if expired
+            else "invalid_output"
+            if invalid
+            else failure_code or "adapter_failed"
+        )
         state = _event(state, "error", node=stage, code=code)
         if state.active_task_id:
             state = _task_update(
@@ -410,6 +417,14 @@ class _Controller:
             state, output = await self.model(state, "planner", invocation, self.planner)
         except SupervisionError:
             raise
+        except PromptContextOverflow:
+            return self.failure(
+                data,
+                state,
+                "planner",
+                invalid=False,
+                failure_code="context_overflow",
+            )
         except OperationExpired as error:
             return self.failure(data, state, "planner", invalid=False, expired=error)
         except Exception:

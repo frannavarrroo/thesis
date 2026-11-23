@@ -5,7 +5,12 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from ctf_harness.config import Limits, configuration_path, inspect_configuration
+from ctf_harness.config import (
+    Limits,
+    ModelConfiguration,
+    configuration_path,
+    inspect_configuration,
+)
 
 
 def test_inspection_hashes_exact_inputs_without_creating_outputs(deployment_file: Path) -> None:
@@ -55,7 +60,7 @@ def test_missing_limits(deployment_file: Path, field: str) -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ('schema_version = "1"', 'schema_version = "1"\nunknown = true'),
+        ('schema_version = "2"', 'schema_version = "2"\nunknown = true'),
         ("../manifests/labs/example.json", "../manifests/labs/missing.json"),
         (
             'lab_manifests = ["../manifests/labs/example.json"]',
@@ -87,3 +92,27 @@ def test_component_validation_reference_must_resolve(deployment_file: Path) -> N
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="unresolved validation"):
         inspect_configuration(deployment_file)
+
+
+def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
+    configuration = inspect_configuration(deployment_file).configuration
+    assert configuration.schema_version == "2"
+    assert configuration.model.tokenizer == "utf8-byte-ceiling-v1"
+    assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("tokenizer", "provider-tokenizer-alias"),
+        ("truncation_algorithm", "semantic-compression"),
+    ],
+)
+def test_invalid_prompt_budget_configuration(deployment_file: Path, field: str, value: str) -> None:
+    model = inspect_configuration(deployment_file).configuration.model.model_dump()
+    model[field] = value
+    with pytest.raises(ValidationError):
+        ModelConfiguration.model_validate(model)
+    del model[field]
+    with pytest.raises(ValidationError):
+        ModelConfiguration.model_validate(model)

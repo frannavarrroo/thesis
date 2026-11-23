@@ -1,4 +1,4 @@
-schema_version = "1"
+schema_version = "2"
 lab_manifests = ["../manifests/labs/example.json"]
 component_catalogue = "../catalogues/components.example.json"
 artifact_directory = "../artifacts"
@@ -16,7 +16,9 @@ target_requests_per_run = 100
 cancellation_grace_seconds = 5.0
 
 [model]
-# Provider, model_id, tokenizer, and credential_reference are intentionally unset.
+# Provider, model_id, and credential_reference are intentionally unset.
+tokenizer = "utf8-byte-ceiling-v1"
+truncation_algorithm = "drop-oldest-items-v1"
 parameters = {}
 mutable_alias = false
 
@@ -26,7 +28,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "planner-st04-v1"
+prompt_revision = "planner-st05-v1"
 tool_schema_revision = "1"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

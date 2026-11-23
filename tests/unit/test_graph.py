@@ -24,13 +24,20 @@ from ctf_harness.testing.scripted_model import ScriptedModel
 from ctf_harness.testing.scripted_tool import ScriptedTool
 
 
-def fresh(deployment_file: Path, maximum: int = 30) -> RunState:
+def fresh(deployment_file: Path, maximum: int = 30, input_tokens: int | None = None) -> RunState:
+    inspection = inspect_configuration(deployment_file)
+    if input_tokens is not None:
+        limits = inspection.configuration.limits.model_copy(
+            update={"model_input_tokens": input_tokens}
+        )
+        deployment = inspection.configuration.model_copy(update={"limits": limits})
+        inspection = inspection.model_copy(update={"configuration": deployment})
     return initial_state(
         "run-1",
         RunInputs(
             target_url="http://example.invalid:8080", max_iterations=maximum, flag_regex="FLAG"
         ),
-        inspect_configuration(deployment_file),
+        inspection,
     )
 
 
@@ -68,14 +75,14 @@ def preparation(index: int, worker: Worker = Worker.HTTP) -> ModelResponse:
     return response(json.dumps({"task_id": f"task-{index}", "tool": tool}))
 
 
-def interpretation(index: int) -> ModelResponse:
+def interpretation(index: int, explanation: str = "offline only") -> ModelResponse:
     return response(
         json.dumps(
             {
                 "task_id": f"task-{index}",
                 "assessment": "inconclusive",
                 "evidence_ids": [],
-                "explanation": "offline only",
+                "explanation": explanation,
             }
         )
     )
@@ -172,7 +179,7 @@ def test_full_cycle_trace(worker: Worker, deployment_file: Path) -> None:
     assert planner_request.messages[0].content == PLANNER_SYSTEM_PROMPT
     planner_payload = json.loads(planner_request.messages[-1].content)
     assert planner_payload["untrusted_data"]["last_worker_result"]["task_id"] == "task-1"
-    assert len(planner_payload["untrusted_data"]["planner_history"]) == 3
+    assert len(planner_payload["untrusted_data"]["planner_history"]["messages"]) == 3
 
 
 def test_alternating_workers_and_revisited_phases(deployment_file: Path) -> None:
@@ -334,6 +341,22 @@ def test_tool_error_result_retained(deployment_file: Path) -> None:
     assert_terminal(state, TerminationReason.FATAL_ERROR)
     assert state.tasks[0].tool_result == failure
     assert len(http.calls) == 1
+
+
+def test_context_overflow_prevents_second_planner_model_call(deployment_file: Path) -> None:
+    executor, planner, http, _, tool = executor_for(
+        [response(proposal().model_dump_json()), exhausted()],
+        [preparation(1), interpretation(1, explanation="X" * 5000)],
+        tools=[result(1)],
+    )
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=1700)))
+    assert outcome.termination_reason == TerminationReason.FATAL_ERROR
+    assert outcome.diagnostic_code == "context_overflow"
+    assert outcome.iterations_used == 5
+    assert len(planner.calls) == 1
+    assert len(http.calls) == 2
+    assert outcome.tasks[0].status == TaskStatus.COMPLETED
+    assert len(tool.calls) == tool.close_calls == 1
 
 
 def test_invalid_output_precedes_iteration_limit(deployment_file: Path) -> None:

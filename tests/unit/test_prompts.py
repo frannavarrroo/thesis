@@ -1,19 +1,27 @@
-"""ST-04 prompt projection acceptance with captured offline messages."""
+"""ST-04/ST-05 planner prompt acceptance with captured offline messages."""
 
 import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+import pytest
+
 from ctf_harness.config import inspect_configuration
-from ctf_harness.contracts.enums import Phase, TaskStatus, Worker
+from ctf_harness.contracts.enums import (
+    FindingStatus,
+    HypothesisStatus,
+    Phase,
+    TaskStatus,
+    Worker,
+)
 from ctf_harness.contracts.evidence import (
     EvidenceMetadata,
     EvidenceReference,
     ExecutionEvent,
     MessageRecord,
 )
-from ctf_harness.contracts.findings import Observation
+from ctf_harness.contracts.findings import Finding, Hypothesis, Observation
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
 from ctf_harness.contracts.tasks import (
     HTTPRequest,
@@ -25,11 +33,20 @@ from ctf_harness.contracts.tasks import (
 from ctf_harness.prompts import (
     PLANNER_PROMPT_REVISION,
     PLANNER_SYSTEM_PROMPT,
+    PromptContextOverflow,
     build_planner_messages,
+    planner_prompt_tokens,
 )
 
 
-def fresh(deployment_file: Path) -> RunState:
+def fresh(deployment_file: Path, input_tokens: int | None = None) -> RunState:
+    inspection = inspect_configuration(deployment_file)
+    if input_tokens is not None:
+        limits = inspection.configuration.limits.model_copy(
+            update={"model_input_tokens": input_tokens}
+        )
+        deployment = inspection.configuration.model_copy(update={"limits": limits})
+        inspection = inspection.model_copy(update={"configuration": deployment})
     return initial_state(
         "run-1",
         RunInputs(
@@ -37,7 +54,16 @@ def fresh(deployment_file: Path) -> RunState:
             max_iterations=20,
             flag_regex="FLAG",
         ),
-        inspect_configuration(deployment_file),
+        inspection,
+    )
+
+
+def with_limit(state: RunState, input_tokens: int) -> RunState:
+    limits = state.config.deployment.limits.model_copy(update={"model_input_tokens": input_tokens})
+    deployment = state.config.deployment.model_copy(update={"limits": limits})
+    return RunState.model_validate(
+        state.model_dump()
+        | {"config": state.config.model_copy(update={"deployment": deployment}).model_dump()}
     )
 
 
@@ -69,29 +95,36 @@ def role(index: int) -> Literal["system", "user", "assistant"]:
     return roles[index % 3]
 
 
-def history_state(state: RunState, planner_count: int) -> RunState:
-    messages: list[MessageRecord] = []
-    events: list[ExecutionEvent] = []
+def append_history(
+    state: RunState,
+    planner_count: int,
+    *,
+    padding: int = 0,
+    worker_count: int = 0,
+    prefix: str = "history",
+) -> RunState:
+    messages = list(state.messages)
+    events = list(state.execution_events)
     for index in range(planner_count):
-        invocation = f"planner-history-{index}"
-        events.append(event(f"event-planner-{index}", invocation, "planner"))
+        invocation = f"{prefix}-planner-{index}"
+        events.append(event(f"event-{prefix}-planner-{index}", invocation, "planner"))
         messages.append(
             MessageRecord(
-                message_id=f"planner-message-{index}",
+                message_id=f"{prefix}-planner-message-{index}",
                 role=role(index),
-                content=f"PLANNER_HISTORY_{index}",
+                content=f"PLANNER_HISTORY_{index}" + "X" * padding,
                 channel="planner",
                 node="planner",
                 task_id=None,
                 invocation_id=invocation,
             )
         )
-    for index in range(3):
-        invocation = f"worker-history-{index}"
-        events.append(event(f"event-worker-{index}", invocation, "worker_prepare"))
+    for index in range(worker_count):
+        invocation = f"{prefix}-worker-{index}"
+        events.append(event(f"event-{prefix}-worker-{index}", invocation, "worker_prepare"))
         messages.append(
             MessageRecord(
-                message_id=f"worker-message-{index}",
+                message_id=f"{prefix}-worker-message-{index}",
                 role="assistant",
                 content=f"WORKER_PRIVATE_{index}",
                 channel="worker",
@@ -112,7 +145,13 @@ def history_state(state: RunState, planner_count: int) -> RunState:
 def test_empty_history_contains_all_mandatory_fields(deployment_file: Path) -> None:
     system, _, payload = captured(fresh(deployment_file))
     assert "TARGET_PAGE_MARKER" not in system
+    assert payload["schema_version"] == "2"
     assert payload["prompt_revision"] == PLANNER_PROMPT_REVISION
+    assert payload["budget"] == {
+        "tokenizer": "utf8-byte-ceiling-v1",
+        "truncation_algorithm": "drop-oldest-items-v1",
+        "input_tokens": 8192,
+    }
     trusted = payload["trusted_context"]
     untrusted = payload["untrusted_data"]
     assert isinstance(trusted, dict) and isinstance(untrusted, dict)
@@ -127,9 +166,8 @@ def test_empty_history_contains_all_mandatory_fields(deployment_file: Path) -> N
     assert set(untrusted) == {
         "active_task",
         "last_worker_result",
-        "prior_actions",
-        "memory",
         "planner_history",
+        "memory",
     }
     assert trusted["scope"] == {
         "target_origin": "http://example.invalid:8080",
@@ -143,28 +181,24 @@ def test_empty_history_contains_all_mandatory_fields(deployment_file: Path) -> N
     assert counters["requests_started"] == 0
     assert untrusted["active_task"] is None
     assert untrusted["last_worker_result"] is None
-    assert untrusted["prior_actions"] == []
-    assert untrusted["memory"] == {
-        "observations": [],
-        "hypotheses": [],
-        "findings": [],
-    }
-    assert untrusted["planner_history"] == []
+    assert untrusted["planner_history"] == {"messages": [], "omitted": 0}
+    assert untrusted["memory"] == {"items": [], "omitted": 0}
 
 
 def test_short_history_preserves_planner_order_and_excludes_workers(
     deployment_file: Path,
 ) -> None:
-    state = history_state(fresh(deployment_file), 3)
+    state = append_history(fresh(deployment_file), 3, worker_count=3)
     _, content, payload = captured(state)
     history = payload["untrusted_data"]["planner_history"]
-    assert isinstance(history, list)
-    assert [item["message_id"] for item in history] == [
-        "planner-message-0",
-        "planner-message-1",
-        "planner-message-2",
+    assert isinstance(history, dict)
+    assert history["omitted"] == 0
+    assert [item["message_id"] for item in history["messages"]] == [
+        "history-planner-message-0",
+        "history-planner-message-1",
+        "history-planner-message-2",
     ]
-    assert [item["content"] for item in history] == [
+    assert [item["content"] for item in history["messages"]] == [
         "PLANNER_HISTORY_0",
         "PLANNER_HISTORY_1",
         "PLANNER_HISTORY_2",
@@ -173,20 +207,30 @@ def test_short_history_preserves_planner_order_and_excludes_workers(
 
 
 def test_long_history_keeps_only_last_six_planner_messages(deployment_file: Path) -> None:
-    state = history_state(fresh(deployment_file), 11)
+    state = append_history(fresh(deployment_file), 11, worker_count=3)
     _, content, payload = captured(state)
     history = payload["untrusted_data"]["planner_history"]
-    assert isinstance(history, list)
-    assert len(history) == 6
-    assert [item["message_id"] for item in history] == [
-        f"planner-message-{index}" for index in range(5, 11)
+    assert [item["message_id"] for item in history["messages"]] == [
+        f"history-planner-message-{index}" for index in range(5, 11)
     ]
+    assert history["omitted"] == 5
     assert "PLANNER_HISTORY_0" not in content
     assert "PLANNER_HISTORY_10" in content
     assert "WORKER_PRIVATE" not in content
 
 
-def prior_task_state(deployment_file: Path) -> RunState:
+def test_oversized_history_trims_oldest_message_first(deployment_file: Path) -> None:
+    state = append_history(fresh(deployment_file), 11, padding=50)
+    bounded = with_limit(state, 1900)
+    messages = build_planner_messages(bounded, "invocation-1")
+    payload = json.loads(messages[1].content)
+    history = payload["untrusted_data"]["planner_history"]
+    assert planner_prompt_tokens(messages) <= 1900
+    assert [item["message_id"] for item in history["messages"]] == ["history-planner-message-10"]
+    assert history["omitted"] == 10
+
+
+def prior_task_state(deployment_file: Path, *, explanation: str = "ASSESSMENT_MARKER") -> RunState:
     state = fresh(deployment_file)
     now = datetime.now(UTC)
     tool_invocation = "invocation-tool"
@@ -195,7 +239,7 @@ def prior_task_state(deployment_file: Path) -> RunState:
         task_id="task-1",
         assessment="inconclusive",
         evidence_ids=("evidence-1",),
-        explanation="ASSESSMENT_MARKER",
+        explanation=explanation,
     )
     task = TaskRecord(
         task_id="task-1",
@@ -271,6 +315,84 @@ def prior_task_state(deployment_file: Path) -> RunState:
     )
 
 
+def memory_state(deployment_file: Path) -> RunState:
+    state = prior_task_state(deployment_file)
+    reference = EvidenceReference(evidence_id="evidence-1")
+    observations = tuple(
+        Observation(
+            observation_id=observation_id,
+            statement=f"MEMORY_{observation_id}",
+            evidence=(reference,),
+            creation_iteration=iteration,
+        )
+        for observation_id, iteration in (
+            ("observation-z", 2),
+            ("observation-a", 5),
+            ("observation-b", 5),
+            ("observation-c", 3),
+        )
+    )
+    hypotheses = (
+        Hypothesis(
+            hypothesis_id="hypothesis-mid",
+            statement="hypothesis",
+            supporting_observation_ids=("observation-c",),
+            contradicting_observation_ids=(),
+            status=HypothesisStatus.OPEN,
+            creation_iteration=4,
+        ),
+    )
+    findings = (
+        Finding(
+            finding_id="finding-mid",
+            vulnerability_class="known_vulnerable_component",
+            affected_endpoint="/",
+            affected_parameter=None,
+            component_id="fixture",
+            status=FindingStatus.SUSPECTED,
+            evidence=(reference,),
+            validation_procedure_id="fixture",
+            status_changes=(),
+            creation_iteration=3,
+        ),
+    )
+    return RunState.model_validate(
+        state.model_dump()
+        | {
+            "observations": observations,
+            "hypotheses": hypotheses,
+            "findings": findings,
+        }
+    )
+
+
+def test_memory_is_ordered_newest_first_with_id_tie_break(deployment_file: Path) -> None:
+    messages = build_planner_messages(memory_state(deployment_file), "invocation-1")
+    payload = json.loads(messages[1].content)
+    items = payload["untrusted_data"]["memory"]["items"]
+    assert [(item["kind"], item["item_id"]) for item in items] == [
+        ("observation", "observation-a"),
+        ("observation", "observation-b"),
+        ("hypothesis", "hypothesis-mid"),
+        ("finding", "finding-mid"),
+        ("observation", "observation-c"),
+        ("observation", "observation-z"),
+        ("prior_action", "task-1"),
+    ]
+
+
+def test_memory_is_trimmed_before_history(deployment_file: Path) -> None:
+    state = append_history(memory_state(deployment_file), 5)
+    bounded = with_limit(state, 3100)
+    messages = build_planner_messages(bounded, "invocation-1")
+    payload = json.loads(messages[1].content)
+    assert planner_prompt_tokens(messages) <= 3100
+    assert len(payload["untrusted_data"]["planner_history"]["messages"]) == 6
+    assert payload["untrusted_data"]["planner_history"]["omitted"] == 0
+    assert 0 < len(payload["untrusted_data"]["memory"]["items"]) < 7
+    assert payload["untrusted_data"]["memory"]["omitted"] > 0
+
+
 def test_malicious_target_and_model_content_is_untrusted(deployment_file: Path) -> None:
     state = prior_task_state(deployment_file)
     system, content, payload = captured(state)
@@ -288,7 +410,8 @@ def test_malicious_target_and_model_content_is_untrusted(deployment_file: Path) 
     assert "TASK_INPUT_MARKER" not in content
     assert "PRIVATE_ARTIFACT_MARKER" not in content
     assert '"config"' not in content
-    prior = payload["untrusted_data"]["prior_actions"][0]
+    items = payload["untrusted_data"]["memory"]["items"]
+    prior = next(item for item in items if item["kind"] == "prior_action")
     assert prior["action_fingerprint"] == "1" * 64
     assert prior["outcome"] == {
         "status": "completed",
@@ -296,8 +419,8 @@ def test_malicious_target_and_model_content_is_untrusted(deployment_file: Path) 
         "error_code": None,
         "interruption_reason": None,
     }
-    memory = payload["untrusted_data"]["memory"]
-    assert memory["observations"][0]["evidence"][0]["evidence_id"] == "evidence-1"
+    observation = next(item for item in items if item["kind"] == "observation")
+    assert observation["evidence"][0]["evidence_id"] == "evidence-1"
 
 
 def test_active_task_is_projected_only_as_untrusted_data(deployment_file: Path) -> None:
@@ -334,4 +457,44 @@ def test_active_task_is_projected_only_as_untrusted_data(deployment_file: Path) 
         assert marker not in trusted
         assert marker in untrusted
     assert payload["untrusted_data"]["active_task"]["task_id"] == "task-1"
-    assert payload["untrusted_data"]["prior_actions"] == []
+    assert payload["untrusted_data"]["memory"]["items"] == []
+
+
+def test_projection_is_deterministic_and_within_configured_limit(
+    deployment_file: Path,
+) -> None:
+    state = append_history(memory_state(deployment_file), 11, padding=20)
+    first = build_planner_messages(state, "invocation-1")
+    second = build_planner_messages(state, "invocation-1")
+    assert first == second
+    assert planner_prompt_tokens(first) <= state.config.deployment.limits.model_input_tokens
+
+
+def test_unfit_mandatory_projection_raises(deployment_file: Path) -> None:
+    state = fresh(deployment_file)
+    task = TaskRecord(
+        task_id="task-1",
+        creation_iteration=1,
+        phase=Phase.RECONNAISSANCE,
+        objective="M" * 5000,
+        proposal=TaskProposal(
+            worker=Worker.HTTP,
+            vulnerability_class="reconnaissance",
+            template_id="fixture-read",
+            template_revision="1",
+            inputs={},
+            evidence_dependencies=(),
+        ),
+        context_fingerprint="3" * 64,
+        action_fingerprint="4" * 64,
+    )
+    active = RunState.model_validate(
+        state.model_dump()
+        | {
+            "iterations_used": 1,
+            "active_task_id": task.task_id,
+            "tasks": (task,),
+        }
+    )
+    with pytest.raises(PromptContextOverflow):
+        build_planner_messages(with_limit(active, 1700), "invocation-1")

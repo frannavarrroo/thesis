@@ -268,8 +268,8 @@ recursion limit is separate from the explicitly defined node-start counter.
   resources to task context without exposing credentials to prompts.
 
 The graph enforces its own one-task lifecycle, legal routing and iteration budget.
-Deduplication, claim support, real regex matching, and ST-05 token trimming remain
-deferred. Schema validation alone does not establish those properties.
+Deduplication, claim support, and real regex matching remain deferred. Schema
+validation alone does not establish those properties.
 
 ## Manifest semantics
 
@@ -399,7 +399,7 @@ recorded tool result came from a task using a template listed by the procedure.
 The helper returns a match decision for the cited capture. Vulnerability
 confirmation remains outside this path.
 
-## Planner prompt projection (ST-04)
+## Planner prompt projection and budgeting (ST-04/ST-05)
 
 `project_planner_prompt` builds a fresh typed view for each planner invocation.
 Trusted context contains only the registered origin/lab identity, fixed method and
@@ -415,5 +415,13 @@ messages are included, in insertion order; worker-channel history is excluded.
 Evidence bytes, artifact locations, request/event ledgers, and the complete run
 configuration are not part of the projection.
 
-This is a structural bound. `model_input_tokens`, tokenizer-based fitting, omission
-markers, and `context_overflow` termination belong to ST-05 and remain deferred.
+The canonical role/content JSON is measured with `utf8-byte-ceiling-v1`, which counts
+one UTF-8 byte as one conservative token. The projection fits the configured
+`model_input_tokens` in priority order: trusted control/policy plus the active
+task/result, the newest history messages, then merged memory ordered by newest
+creation iteration and ID. Prior actions are memory. Memory is trimmed before
+history; whole items are dropped oldest-first and omission counts are recorded.
+
+If the mandatory projection cannot fit, the planner records `context_overflow`,
+terminates as `fatal_error`, and does not call the model. This bound now applies to
+planner prompts. Worker prompt budgeting remains part of ST-06.

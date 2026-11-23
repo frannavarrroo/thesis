@@ -35,7 +35,8 @@ class ModelConfiguration(Record):
     provider: Identifier | None = None
     model_id: Identifier | None = None
     mutable_alias: bool = False
-    tokenizer: Identifier | None = None
+    tokenizer: Literal["utf8-byte-ceiling-v1"]
+    truncation_algorithm: Literal["drop-oldest-items-v1"]
     parameters: dict[str, JsonValue]
     credential_reference: Identifier | None = None
 
@@ -73,7 +74,7 @@ class VersionConfiguration(Record):
 
 
 class DeploymentConfiguration(Record):
-    schema_version: Literal["1"]
+    schema_version: Literal["2"]
     lab_manifests: tuple[Identifier, ...]
     component_catalogue: Identifier
     artifact_directory: Identifier
@@ -157,8 +158,8 @@ def inspect_configuration(path: Path) -> InspectionResult:
         "Live execution unavailable: the run interface uses a mock executor; "
         "no live run engine or provider adapter.",
     ]
-    if not (config.model.provider and config.model.model_id and config.model.tokenizer):
-        notices.append("Provider, model, and tokenizer are unconfigured.")
+    if not (config.model.provider and config.model.model_id):
+        notices.append("Provider and model execution are unconfigured.")
     for lab in labs:
         if not lab.ssrf.available:
             notices.append(f"SSRF unavailable for lab {lab.lab_id}.")

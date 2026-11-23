@@ -97,4 +97,5 @@ def assess_component(
                 reason="Captured component identity and affected version",
             ),
         ),
+        creation_iteration=state.iterations_used,
     )

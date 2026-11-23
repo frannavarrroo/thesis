@@ -22,6 +22,7 @@ class Hypothesis(Record):
     supporting_observation_ids: tuple[Identifier, ...]
     contradicting_observation_ids: tuple[Identifier, ...]
     status: HypothesisStatus
+    creation_iteration: Counter = 0
 
 
 class FindingStatusChange(Record):
@@ -43,3 +44,4 @@ class Finding(Record):
     evidence: Annotated[tuple[EvidenceReference, ...], Field(min_length=1)]
     validation_procedure_id: Identifier
     status_changes: tuple[FindingStatusChange, ...]
+    creation_iteration: Counter = 0

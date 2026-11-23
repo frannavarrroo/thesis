@@ -57,10 +57,11 @@ code 2. Inspection reads local files only; it does not create artifact directori
 launch a browser, contact a model, or test the target. A successful check does not
 certify the lab's network isolation or its read-only operations.
 
-The example has no provider/model/tokenizer, no enabled actions, an empty component
-catalogue, and SSRF unavailable. `live_execution_available` is always false in this
-milestone, even if model settings are supplied. Procedure descriptions and arbitrary
-parameter constraints are declarative contracts, not executable enforcement rules.
+The example has no provider/model, a pinned UTF-8 byte-ceiling tokenizer and
+drop-oldest trimming algorithm, no enabled actions, an empty component catalogue,
+and SSRF unavailable. `live_execution_available` is always false in this milestone,
+even if model settings are supplied. Procedure descriptions and arbitrary parameter
+constraints are declarative contracts, not executable enforcement rules.
 
 Credentials belong in runtime secret resources. Configuration stores only an opaque
 `credential_reference`. Do not place secrets in parameters, prompts, examples, or
@@ -142,7 +143,10 @@ Pass this executor to `main(arguments, executor=executor)` to exercise the CLI w
 scripted responses. The live graph enforces manifest action templates before tool
 execution and checks each request through the supervised dispatch gate. Planner
 messages use the bounded ST-04 projection with a static trusted system message,
-labeled untrusted data, and at most the last six planner-channel messages.
+labeled untrusted data, and at most the last six planner-channel messages. ST-05
+counts the canonical message JSON with the configured UTF-8 byte ceiling and trims
+memory, then history, before emitting a prompt. An unfit mandatory projection stops
+as `fatal_error` with `context_overflow` before the planner model is called.
 Task fingerprint hashes are provisional proposal/context identifiers, not ST-08
 canonical action fingerprints. The report event and minimal outcome do not implement
 RP-01/RP-02 report files or evidence artifacts.
