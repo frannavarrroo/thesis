@@ -16,6 +16,7 @@ live policy remain deferred.
 | `cli` | Local metadata, configuration inspection, and three-input noninteractive run command. |
 | `preflight` | IN-02 run entry validation with a bounded, isolated stdlib regex worker. |
 | `graph` | Offline LangGraph executor, controller-owned routing, one-task lifecycle, capture commits and execution trace. |
+| `prompts` | Bounded planner projection with static trusted instructions and labeled untrusted data. |
 | `capture` | Invocation-local dispatch gating, capture validation, persistence and grounded-match checks before guards. |
 | `scope` / `transports` | Origin/method policy, owned HTTP streams and a controlled Playwright relay. |
 | `supervisor` | Monotonic operation/run deadlines, shared request gate, immediate abort and bounded cancellation/cleanup. |
@@ -37,7 +38,6 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 | Transport/runtime extensions | Provider isolation, shared sessions and full policy; scoped HTTP/Playwright transport exists. |
 | Evidence | Persistent artifacts and live capture; injected in-memory capture commits exist. |
 | Validation | Evaluate registered observables against captured evidence. |
-| Prompts | Construct bounded contexts from trusted policy and labeled untrusted data. |
 | Reporting | Render committed state locally into JSON and Markdown, outside iteration budget. |
 
 These extensions remain deferred beyond the offline graph. The interface placeholder `MockRunExecutor`
@@ -80,8 +80,8 @@ The graph is START → guard → planner → guard → worker_prepare → guard 
 guard → worker_interpret → guard → planner. Any guard can select report → END.
 Planner exhaustion passes through its following guard. Workers receive fresh
 stage-specific task data; interpretation includes the recorded tool result. Planner
-input includes current phase/objective and the last interpreted result. Inputs are
-copied before passing to adapters. These minimal projections are not ST-04–06 prompts.
+input uses the bounded ST-04 projection described below. Worker inputs remain
+minimal pending ST-06. Inputs are copied before passing to adapters.
 
 The controller checks worker/tool kind, task IDs and tool invocation IDs. Rejected
 outputs select `invalid_output`; adapter exceptions and tool error results select
@@ -268,9 +268,8 @@ recursion limit is separate from the explicitly defined node-start counter.
   resources to task context without exposing credentials to prompts.
 
 The graph enforces its own one-task lifecycle, legal routing and iteration budget.
-Deduplication, claim
-support, real regex matching, and secret-safe prompt projection remain deferred.
-Schema validation alone does not establish those properties.
+Deduplication, claim support, real regex matching, and ST-05 token trimming remain
+deferred. Schema validation alone does not establish those properties.
 
 ## Manifest semantics
 
@@ -399,3 +398,22 @@ expectation and evidence kind in the inspected lab. It also checks that the
 recorded tool result came from a task using a template listed by the procedure.
 The helper returns a match decision for the cited capture. Vulnerability
 confirmation remains outside this path.
+
+## Planner prompt projection (ST-04)
+
+`project_planner_prompt` builds a fresh typed view for each planner invocation.
+Trusted context contains only the registered origin/lab identity, fixed method and
+read-only policy, enabled action templates, immutable limits, current counters,
+phase, and objective. Untrusted data contains any active task/result, the latest
+worker result, a catalogue of prior action fingerprints and outcomes, evidence-linked
+observations/hypotheses/findings, and planner conversation.
+
+The system message is static. The user message is one JSON envelope with explicit
+`trusted_context` and `untrusted_data` fields. Target text and model-originated task
+values therefore cannot enter trusted instructions. Only the last six planner-channel
+messages are included, in insertion order; worker-channel history is excluded.
+Evidence bytes, artifact locations, request/event ledgers, and the complete run
+configuration are not part of the projection.
+
+This is a structural bound. `model_input_tokens`, tokenizer-based fitting, omission
+markers, and `context_overflow` termination belong to ST-05 and remain deferred.

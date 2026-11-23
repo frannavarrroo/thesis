@@ -26,7 +26,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "unconfigured"
+prompt_revision = "planner-st04-v1"
 tool_schema_revision = "1"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

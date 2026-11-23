@@ -140,8 +140,9 @@ labeled `mock`. Offline runs disable ambient tracing and external callbacks.
 
 Pass this executor to `main(arguments, executor=executor)` to exercise the CLI with
 scripted responses. The live graph enforces manifest action templates before tool
-execution and checks each request through the supervised dispatch gate. Bounded
-prompt projection remains deferred.
+execution and checks each request through the supervised dispatch gate. Planner
+messages use the bounded ST-04 projection with a static trusted system message,
+labeled untrusted data, and at most the last six planner-channel messages.
 Task fingerprint hashes are provisional proposal/context identifiers, not ST-08
 canonical action fingerprints. The report event and minimal outcome do not implement
 RP-01/RP-02 report files or evidence artifacts.

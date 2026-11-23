@@ -19,6 +19,7 @@ from ctf_harness.contracts.run import RunInputs, RunState, initial_state, valida
 from ctf_harness.contracts.tasks import PlanTask, TaskProposal, ToolResult
 from ctf_harness.graph import GraphRunExecutor, _commit
 from ctf_harness.ports import ModelRequest, ModelResponse, ToolCapturePort, ToolExecution
+from ctf_harness.prompts import PLANNER_SYSTEM_PROMPT
 from ctf_harness.testing.scripted_model import ScriptedModel
 from ctf_harness.testing.scripted_tool import ScriptedTool
 
@@ -167,10 +168,11 @@ def test_full_cycle_trace(worker: Worker, deployment_file: Path) -> None:
     interpret_data = json.loads(assigned.calls[1].messages[-1].content)
     assert prepare_data["task"]["tool_result"] is None
     assert interpret_data["task"]["tool_result"]["invocation_id"] == "invocation-3"
-    assert (
-        json.loads(planner.calls[-1].messages[-1].content)["last_worker_result"]["task_id"]
-        == "task-1"
-    )
+    planner_request = planner.calls[-1]
+    assert planner_request.messages[0].content == PLANNER_SYSTEM_PROMPT
+    planner_payload = json.loads(planner_request.messages[-1].content)
+    assert planner_payload["untrusted_data"]["last_worker_result"]["task_id"] == "task-1"
+    assert len(planner_payload["untrusted_data"]["planner_history"]) == 3
 
 
 def test_alternating_workers_and_revisited_phases(deployment_file: Path) -> None:
