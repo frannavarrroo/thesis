@@ -11,7 +11,7 @@ from ctf_harness.contracts.evidence import EvidenceReference
 
 class Observation(Record):
     observation_id: Identifier
-    statement: Identifier
+    statement: str = Field(min_length=1)
     evidence: Annotated[tuple[EvidenceReference, ...], Field(min_length=1)]
     creation_iteration: Counter
 

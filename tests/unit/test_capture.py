@@ -19,9 +19,11 @@ from ctf_harness.contracts.evidence import (
     FlagMatch,
     RequestRecord,
 )
+from ctf_harness.contracts.labs import ValidationObservable, ValidationProcedure
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
 from ctf_harness.contracts.tasks import ToolResult
 from ctf_harness.graph import GraphRunExecutor, _Controller, _GraphState
+from ctf_harness.grounding import matches_registered_observable, observations_for
 from ctf_harness.ports import (
     EvidenceStore,
     EvidenceWrite,
@@ -129,6 +131,7 @@ def setup_graph(
     store: EvidenceStore | None = None,
     tool_result: ToolResult | None = None,
     configured: bool = True,
+    interpretation_fields: dict[str, object] | None = None,
 ) -> tuple[GraphRunExecutor, RunState, ScriptedModel, ScriptedModel, CapturingTool, EvidenceStore]:
     deployment_file.write_text(
         deployment_file.read_text().replace(
@@ -177,6 +180,7 @@ def setup_graph(
                     "assessment": "inconclusive",
                     "evidence_ids": ["e-1"],
                     "explanation": "offline assessment",
+                    **(interpretation_fields or {}),
                 }
             ),
         ]
@@ -619,3 +623,97 @@ def test_storage_failure_with_flag_exits_unsuccessfully(
     assert outcome["flag_matches"][0]["evidence_id"] == "e-1"
     assert outcome["requests_started"] == 1
     assert len(planner.calls) == len(worker.calls) == tool.calls == tool.close_calls == 1
+
+
+@pytest.mark.parametrize("case", ["valid", "invented", "missing", "bounds", "corrupt"])
+def test_observations_commit_only_grounded_spans(deployment_file: Path, case: str) -> None:
+    class CorruptStore(InMemoryEvidenceStore):
+        reads = 0
+
+        def read(self, reference: EvidenceReference) -> bytes:
+            self.reads += 1
+            return super().read(reference) if self.reads == 1 else b"altered"
+
+    span = {"evidence_id": "e-1", "start": 6, "end": 12}
+    spans = [span]
+    fields: dict[str, object] = {"observation_spans": spans}
+    if case == "invented":
+        fields["observations"] = [{"statement": "invented"}]
+    if case == "missing":
+        spans.append({**span, "evidence_id": "missing"})
+    if case == "bounds":
+        spans.append({**span, "end": 9999})
+    executor, state, planner, _, tool, _ = setup_graph(
+        deployment_file,
+        [evidence()],
+        interpretation_fields=fields,
+        store=CorruptStore() if case == "corrupt" else None,
+    )
+    terminal = asyncio.run(executor.run(state))
+    assert not terminal.request_records and tool.calls == 1
+    if case == "valid":
+        assert terminal.termination_reason == TerminationReason.TASK_EXHAUSTED
+        (observation,) = terminal.observations
+        assert observation.statement == " FLAG "
+    else:
+        assert terminal.termination_reason == TerminationReason.INVALID_OUTPUT
+        assert not terminal.observations and len(planner.calls) == 1
+
+
+def test_observable_requires_exact_registered_capture(deployment_file: Path) -> None:
+    item = evidence(content=b"fixture marker")
+    item = EvidenceWrite(
+        metadata=item.metadata.model_copy(update={"truncated": False}),
+        content=item.content,
+    )
+    executor, state, _, _, _, store = setup_graph(deployment_file, [item])
+    terminal = asyncio.run(executor.run(state))
+    inspection = inspect_configuration(deployment_file)
+    (lab,) = inspection.labs
+    (task,) = terminal.tasks
+    procedure = ValidationProcedure(
+        procedure_id="fixture",
+        revision="1",
+        preconditions=(),
+        action_template_ids=(task.proposal.template_id,),
+        observable_ids=("marker",),
+        confirmation_rule="fixture",
+        refutation_rule="fixture",
+        inconclusive_rule="fixture",
+    )
+    for expected in ("fixture marker", "different text"):
+        observable = ValidationObservable(
+            observable_id="marker",
+            description="Fixture marker",
+            evidence_kind="response_body",
+            expected=expected,
+        )
+        registration = inspection.model_copy(
+            update={
+                "labs": (
+                    lab.model_copy(
+                        update={
+                            "validation_procedures": (procedure,),
+                            "observables": (observable,),
+                        }
+                    ),
+                )
+            }
+        )
+        assert matches_registered_observable(
+            terminal,
+            registration,
+            store,
+            procedure_id="fixture",
+            observable_id="marker",
+            evidence_id="e-1",
+        ) == (expected == "fixture marker")
+    assert task.assessment is not None
+    proposal = task.assessment.model_copy(
+        update={
+            "observation_spans": (EvidenceReference(evidence_id="e-1", start=0, end=7),),
+        }
+    )
+    other_task = task.model_copy(update={"task_id": "other"})
+    with pytest.raises(ValueError, match="unrelated"):
+        observations_for(terminal, other_task, proposal, store)

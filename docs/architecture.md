@@ -385,3 +385,17 @@ interpretation commits the assessment and last worker result together. Model
 stage schemas restrict field ownership. Snapshot validation checks reference
 integrity within the run, while catalogue resolution and evidence sufficiency
 have their own validation boundaries.
+
+## Evidence-grounded observations (ST-03)
+
+A worker interpretation can propose `observation_spans` from its committed tool
+result. The controller verifies capture ownership, stored bytes, encoding, and
+offsets before generating observation text from those spans. It commits the
+observations and task assessment together. The assessment explanation stays
+separate from the observation ledger.
+
+The passive observable helper checks complete retained text against the exact
+expectation and evidence kind in the inspected lab. It also checks that the
+recorded tool result came from a task using a template listed by the procedure.
+The helper returns a match decision for the cited capture. Vulnerability
+confirmation remains outside this path.

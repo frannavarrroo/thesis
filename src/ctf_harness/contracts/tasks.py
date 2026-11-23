@@ -6,6 +6,7 @@ from pydantic import Field, JsonValue
 
 from ctf_harness.contracts.base import Counter, Identifier, Record, Sha256
 from ctf_harness.contracts.enums import Assessment, Phase, TaskStatus, VulnerabilityClass, Worker
+from ctf_harness.contracts.evidence import EvidenceReference
 
 
 class TaskProposal(Record):
@@ -70,6 +71,7 @@ class ToolResult(Record):
 
 
 class WorkerResult(Record):
+    observation_spans: tuple[EvidenceReference, ...] = ()
     task_id: Identifier
     assessment: Assessment
     evidence_ids: tuple[Identifier, ...]

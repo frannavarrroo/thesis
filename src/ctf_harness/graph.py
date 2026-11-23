@@ -28,6 +28,7 @@ from ctf_harness.contracts.tasks import (
     WorkerPreparation,
     WorkerResult,
 )
+from ctf_harness.grounding import observations_for
 from ctf_harness.ports import (
     EvidenceStore,
     FlagMatcher,
@@ -80,10 +81,12 @@ def _active(state: RunState) -> TaskRecord:
     return next(task for task in state.tasks if task.task_id == state.active_task_id)
 
 
-def _task_update(state: RunState, **updates: object) -> RunState:
+def _task_update(
+    state: RunState, *, snapshot_updates: dict[str, object] | None = None, **updates: object
+) -> RunState:
     task = _active(state)
     replacement = TaskRecord.model_validate(task.model_dump() | updates)
-    snapshot_updates: dict[str, object] = {}
+    snapshot_updates = {} if snapshot_updates is None else dict(snapshot_updates)
     if replacement.status not in NONTERMINAL_TASKS:
         snapshot_updates["active_task_id"] = None
     if replacement.status == TaskStatus.COMPLETED:
@@ -659,9 +662,15 @@ class _Controller:
             committed_ids = set(task.tool_result.evidence_ids) if task.tool_result else set()
             if result.task_id != task.task_id or not set(result.evidence_ids) <= committed_ids:
                 raise ValueError("mismatched interpretation")
+            observations = observations_for(state, task, result, self.store)
         except (ValidationError, ValueError):
             return self.reject_model_output(data, state, "worker_interpret", invocation, output)
-        state = _task_update(state, status=TaskStatus.COMPLETED, assessment=result)
+        state = _task_update(
+            state,
+            status=TaskStatus.COMPLETED,
+            assessment=result,
+            snapshot_updates={"observations": (*state.observations, *observations)},
+        )
         return self.end(data, state, "worker_interpret", "planner")
 
     async def report(self, data: _GraphState) -> _GraphState:
