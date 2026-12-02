@@ -16,7 +16,7 @@ live policy remain deferred.
 | `cli` | Local metadata, configuration inspection, and three-input noninteractive run command. |
 | `preflight` | IN-02 run entry validation with a bounded, isolated stdlib regex worker. |
 | `graph` | Offline LangGraph executor, controller-owned routing, one-task lifecycle, capture commits and execution trace. |
-| `prompts` | Bounded planner projection with static trusted instructions and labeled untrusted data. |
+| `prompts` | Bounded planner and worker projections with static trusted instructions and labeled untrusted data. |
 | `capture` | Invocation-local dispatch gating, capture validation, persistence and grounded-match checks before guards. |
 | `scope` / `transports` | Origin/method policy, owned HTTP streams and a controlled Playwright relay. |
 | `supervisor` | Monotonic operation/run deadlines, shared request gate, immediate abort and bounded cancellation/cleanup. |
@@ -81,7 +81,8 @@ guard → worker_interpret → guard → planner. Any guard can select report �
 Planner exhaustion passes through its following guard. Workers receive fresh
 stage-specific task data; interpretation includes the recorded tool result. Planner
 input uses the bounded ST-04 projection described below. Worker inputs remain
-minimal pending ST-06. Inputs are copied before passing to adapters.
+the bounded ST-06 projection described below. Inputs are copied before passing to
+adapters.
 
 The controller checks worker/tool kind, task IDs and tool invocation IDs. Rejected
 outputs select `invalid_output`; adapter exceptions and tool error results select
@@ -423,5 +424,20 @@ creation iteration and ID. Prior actions are memory. Memory is trimmed before
 history; whole items are dropped oldest-first and omission counts are recorded.
 
 If the mandatory projection cannot fit, the planner records `context_overflow`,
-terminates as `fatal_error`, and does not call the model. This bound now applies to
-planner prompts. Worker prompt budgeting remains part of ST-06.
+terminates as `fatal_error`, and does not call the model.
+
+## Worker prompt projection (ST-06)
+
+Worker prepare and interpret calls each receive exactly one static system message and
+one user projection, with no planner or worker conversation history. Trusted context
+contains the assigned worker, origin/lab scope, `session:{run_id}` identifier, origin
+and read-only policy, template permission, full limits, and remaining iteration/request
+counts. A matching enabled manifest template includes its definition; otherwise the
+permission record remains explicit with `permitted: false`.
+
+Untrusted data contains only a minimal active-task view and observations linked to the
+task's evidence dependencies, ordered newest-first by creation iteration and ID.
+Interpretation additionally contains the recorded tool result; preparation omits that
+field. Worker observations use the same byte-ceiling budget and are omitted oldest-first
+with a count. If mandatory worker data cannot fit, the graph records `context_overflow`,
+terminates as `fatal_error`, and makes no worker model call.

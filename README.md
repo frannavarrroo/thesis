@@ -146,7 +146,11 @@ messages use the bounded ST-04 projection with a static trusted system message,
 labeled untrusted data, and at most the last six planner-channel messages. ST-05
 counts the canonical message JSON with the configured UTF-8 byte ceiling and trims
 memory, then history, before emitting a prompt. An unfit mandatory projection stops
-as `fatal_error` with `context_overflow` before the planner model is called.
+as `fatal_error` with `context_overflow` before the planner model is called. Worker
+prepare and interpret calls use separate fresh two-message contexts containing the
+active task, template permission, dependency-linked observations, run-scoped session
+identifier, and remaining limits; only interpretation receives the recorded tool
+result. Worker observations use the same token bound.
 Task fingerprint hashes are provisional proposal/context identifiers, not ST-08
 canonical action fingerprints. The report event and minimal outcome do not implement
 RP-01/RP-02 report files or evidence artifacts.

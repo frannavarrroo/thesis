@@ -173,8 +173,10 @@ def test_full_cycle_trace(worker: Worker, deployment_file: Path) -> None:
     assigned = http if worker == Worker.HTTP else browser
     prepare_data = json.loads(assigned.calls[0].messages[-1].content)
     interpret_data = json.loads(assigned.calls[1].messages[-1].content)
-    assert prepare_data["task"]["tool_result"] is None
-    assert interpret_data["task"]["tool_result"]["invocation_id"] == "invocation-3"
+    assert prepare_data["untrusted_data"]["stage"] == "worker_prepare"
+    assert "tool_result" not in prepare_data["untrusted_data"]
+    assert interpret_data["untrusted_data"]["stage"] == "worker_interpret"
+    assert interpret_data["untrusted_data"]["tool_result"]["invocation_id"] == "invocation-3"
     planner_request = planner.calls[-1]
     assert planner_request.messages[0].content == PLANNER_SYSTEM_PROMPT
     planner_payload = json.loads(planner_request.messages[-1].content)
@@ -344,18 +346,71 @@ def test_tool_error_result_retained(deployment_file: Path) -> None:
 
 
 def test_context_overflow_prevents_second_planner_model_call(deployment_file: Path) -> None:
+    responses = [
+        response(proposal().model_dump_json()),
+        response('{"kind":"task_exhausted","reason":"script complete"}'),
+    ]
     executor, planner, http, _, tool = executor_for(
-        [response(proposal().model_dump_json()), exhausted()],
+        responses,
         [preparation(1), interpretation(1, explanation="X" * 5000)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=1700)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=2500)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 5
     assert len(planner.calls) == 1
     assert len(http.calls) == 2
     assert outcome.tasks[0].status == TaskStatus.COMPLETED
+    assert len(tool.calls) == tool.close_calls == 1
+
+
+def test_context_overflow_prevents_worker_prepare_model_call(
+    deployment_file: Path,
+) -> None:
+    executor, planner, http, _, tool = executor_for(
+        [response(proposal().model_dump_json())],
+        [preparation(1)],
+    )
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=1700)))
+    assert outcome.termination_reason == TerminationReason.FATAL_ERROR
+    assert outcome.diagnostic_code == "context_overflow"
+    assert outcome.iterations_used == 2
+    assert len(planner.calls) == 1
+    assert not http.calls
+    assert outcome.tasks[0].status == TaskStatus.FAILED
+    assert tool.close_calls == 1
+
+
+def test_context_overflow_prevents_worker_interpret_model_call(
+    deployment_file: Path,
+) -> None:
+    huge_preparation = response(
+        json.dumps(
+            {
+                "task_id": "task-1",
+                "tool": {
+                    "kind": "http",
+                    "method": "POST",
+                    "url": "http://example.invalid:8080",
+                    "headers": {},
+                    "body": "X" * 5000,
+                },
+            }
+        )
+    )
+    executor, planner, http, _, tool = executor_for(
+        [response(proposal().model_dump_json())],
+        [huge_preparation, interpretation(1)],
+        tools=[result(1)],
+    )
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=2200)))
+    assert outcome.termination_reason == TerminationReason.FATAL_ERROR
+    assert outcome.diagnostic_code == "context_overflow"
+    assert outcome.iterations_used == 4
+    assert len(planner.calls) == 1
+    assert len(http.calls) == 1
+    assert outcome.tasks[0].status == TaskStatus.FAILED
     assert len(tool.calls) == tool.close_calls == 1
 
 
