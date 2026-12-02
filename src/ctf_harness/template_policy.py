@@ -65,7 +65,9 @@ def authorize_action(template: ActionTemplate, spec: ToolSpecification, origin: 
                 url = scoped_url(step.value or origin, "GET", origin)
                 authorize_request(template, "GET", url, {}, b"")
     else:
-        if any(key.lower() not in {"accept", "content-type", "host"} for key in spec.headers):
+        if any(
+            key.lower() not in {"accept", "content-type", "cookie", "host"} for key in spec.headers
+        ):
             raise PolicyViolation("template_header_denied")
         url = scoped_url(spec.url, spec.method, origin)
         authorize_request(template, spec.method, url, spec.headers, (spec.body or "").encode())

@@ -61,6 +61,7 @@ def test_protected_snapshot_detects_mutation(tmp_path: Path) -> None:
 class Server:
     origin: str = ""
     requests: list[tuple[str, str, bytes]] = field(default_factory=list)
+    request_headers: list[dict[str, str]] = field(default_factory=list)
     routes: dict[str, tuple[int, dict[str, str], bytes]] = field(default_factory=dict)
     dynamic: Callable[[str], tuple[int, dict[str, str], bytes]] | None = None
     active: set[asyncio.Task[None]] = field(default_factory=set)
@@ -82,6 +83,7 @@ async def server(tls: ssl.SSLContext | None = None) -> AsyncIterator[Server]:
             headers = dict(line.split(": ", 1) for line in lines[1:] if ": " in line)
             body = await reader.readexactly(int(headers.get("Content-Length", "0")))
             fixture.requests.append((method, path, body))
+            fixture.request_headers.append(headers)
             fixture.received.set()
             if path == "/stall":
                 writer.write(
@@ -158,6 +160,7 @@ async def perform(
                 ToolExecution(
                     task_id="task-1",
                     invocation_id="invocation-3",
+                    session_context_id="session:test",
                     specification=spec,
                     timeout_seconds=15.0,
                 ),
@@ -171,6 +174,319 @@ async def perform(
         assert tool.browser._process is None
         assert not tool.browser._handlers
     return sink
+
+
+def test_shared_session_cookie_jar_both_directions(deployment_file: Path) -> None:
+    async def exercise() -> None:
+        async with server() as allowed:
+            allowed.routes["/login"] = (
+                200,
+                {
+                    "content-type": "text/html",
+                    "set-cookie": ("session=SESSION_SECRET; Path=/; HttpOnly; SameSite=Lax"),
+                },
+                b"<body>login complete</body>",
+            )
+            allowed.routes["/private"] = (
+                200,
+                {"content-type": "text/html"},
+                b"<body>authenticated</body>",
+            )
+            state = run_state(deployment_file, allowed.origin).model_copy(
+                update={"active_task_id": "task-1"}
+            )
+            http = ScopedHTTPTransport(allowed.origin)
+            tool = ScopedTool(http)
+            matcher = ScriptedFlagMatcher()
+            supervisor = Supervisor(state.config.deployment.limits, tool, matcher)
+            store = InMemoryEvidenceStore()
+
+            async def execute(spec: HTTPRequest | BrowserAction, invocation: str) -> None:
+                sink = CaptureCollector(state, invocation, store, matcher, supervisor)
+                try:
+                    await tool.execute(
+                        ToolExecution(
+                            task_id="task-1",
+                            invocation_id=invocation,
+                            session_context_id="session:st07",
+                            specification=spec,
+                            timeout_seconds=15.0,
+                        ),
+                        capture=sink,
+                    )
+                finally:
+                    await sink.settle(state)
+
+            await execute(
+                BrowserAction(
+                    kind="browser",
+                    steps=(
+                        BrowserStep(operation="navigate", value=allowed.origin + "/login"),
+                        BrowserStep(operation="capture_text"),
+                    ),
+                ),
+                "invocation-1",
+            )
+            process = tool.browser._process
+            assert process is not None
+            browser_pid = process.pid
+            assert http.cookies is not None
+            assert http.cookies.cookie_header(allowed.origin + "/private") == (
+                "session=SESSION_SECRET"
+            )
+            await execute(
+                HTTPRequest(
+                    kind="http",
+                    method="GET",
+                    url=allowed.origin + "/private",
+                    headers={},
+                ),
+                "invocation-2",
+            )
+            await execute(
+                HTTPRequest(
+                    kind="http",
+                    method="GET",
+                    url=allowed.origin + "/login",
+                    headers={},
+                ),
+                "invocation-3",
+            )
+            await execute(
+                BrowserAction(
+                    kind="browser",
+                    steps=(
+                        BrowserStep(operation="navigate", value=allowed.origin + "/private"),
+                        BrowserStep(operation="capture_text"),
+                    ),
+                ),
+                "invocation-4",
+            )
+            assert tool.browser._process is not None
+            assert tool.browser._process.pid == browser_pid
+
+            private_headers = [
+                headers
+                for (_, path, _), headers in zip(
+                    allowed.requests, allowed.request_headers, strict=True
+                )
+                if path == "/private"
+            ]
+            assert len(private_headers) == 2
+            for headers in private_headers:
+                assert any(
+                    key.lower() == "cookie" and "session=SESSION_SECRET" in value
+                    for key, value in headers.items()
+                ), headers
+            assert "SESSION_SECRET" not in state.model_dump_json()
+
+            await tool.close()
+            assert tool.browser._process is None
+            assert not tool.browser._handlers
+            assert not http._streams
+            assert http.cookies is not None
+            with pytest.raises(RuntimeError, match="session_closed"):
+                http.cookies.cookie_header(allowed.origin)
+
+    asyncio.run(exercise())
+
+
+def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
+    deployment_file: Path,
+) -> None:
+    async def exercise() -> None:
+        async with server() as allowed:
+            allowed.routes["/login"] = (
+                200,
+                {
+                    "content-type": "text/html",
+                    "set-cookie": ("session=SESSION_SECRET; Path=/; HttpOnly; SameSite=Lax"),
+                },
+                b"<body>login complete</body>",
+            )
+            allowed.routes["/private"] = (
+                200,
+                {"content-type": "text/html"},
+                b"<body>authenticated</body>",
+            )
+            manifest_path = deployment_file.parent.parent / "manifests/labs/example.json"
+            manifest = json.loads(manifest_path.read_text())
+            definitions = {
+                "browser-login": (
+                    ("GET",),
+                    ("/login",),
+                    [{"operation": "navigate", "value": allowed.origin + "/login"}],
+                    [{"operation": "capture_text"}],
+                ),
+                "http-private": (("GET",), ("/private",), [], []),
+                "http-login": (("GET",), ("/login",), [], []),
+                "browser-private": (
+                    ("GET",),
+                    ("/private",),
+                    [{"operation": "navigate", "value": allowed.origin + "/private"}],
+                    [{"operation": "capture_text"}],
+                ),
+            }
+            templates: list[ActionTemplate] = []
+            for template_id, (methods, paths, browser, capture) in definitions.items():
+                template = ActionTemplate.model_validate(
+                    {
+                        "template_id": template_id,
+                        "revision": "1",
+                        "description": template_id,
+                        "methods": methods,
+                        "endpoint_paths": paths,
+                        "parameter_constraints": {},
+                        "browser_steps": [],
+                        "expected_side_effects": ["authentication_cookies"],
+                        "review_reference": "session fixture",
+                        "enabled": True,
+                        "browser_sequence": [*browser, *capture],
+                        "request_rules": [{"method": "GET", "path": path} for path in paths],
+                    }
+                )
+                templates.append(template)
+            manifest["action_templates"] = [
+                template.model_dump(mode="json") for template in templates
+            ]
+            manifest["template_reviews"] = [
+                {
+                    "lab_id": manifest["lab_id"],
+                    "lab_revision": manifest["revision"],
+                    "template_id": template.template_id,
+                    "template_revision": template.revision,
+                    "review_reference": template.review_reference,
+                    "template_sha256": template.review_digest(),
+                    "incidental_effects": template.expected_side_effects,
+                }
+                for template in templates
+            ]
+            manifest_path.write_text(json.dumps(manifest))
+            state = run_state(deployment_file, allowed.origin)
+
+            def response(value: object) -> ModelResponse:
+                return ModelResponse(content=json.dumps(value), model_id="stub", usage={})
+
+            actions = {
+                "browser-login": {
+                    "kind": "browser",
+                    "steps": [
+                        {"operation": "navigate", "value": allowed.origin + "/login"},
+                        {"operation": "capture_text"},
+                    ],
+                },
+                "http-private": {
+                    "kind": "http",
+                    "method": "GET",
+                    "url": allowed.origin + "/private",
+                    "headers": {},
+                },
+                "http-login": {
+                    "kind": "http",
+                    "method": "GET",
+                    "url": allowed.origin + "/login",
+                    "headers": {},
+                },
+                "browser-private": {
+                    "kind": "browser",
+                    "steps": [
+                        {"operation": "navigate", "value": allowed.origin + "/private"},
+                        {"operation": "capture_text"},
+                    ],
+                },
+            }
+            schedule = [
+                ("BrowserWorker", "browser-login"),
+                ("HTTPWorker", "http-private"),
+                ("HTTPWorker", "http-login"),
+                ("BrowserWorker", "browser-private"),
+            ]
+            planner = ScriptedModel(
+                [
+                    response(
+                        {
+                            "kind": "task",
+                            "phase": "reconnaissance",
+                            "transition_reason": "session fixture",
+                            "objective": f"session step {index}",
+                            "task": {
+                                "worker": worker,
+                                "vulnerability_class": "reconnaissance",
+                                "template_id": template_id,
+                                "template_revision": "1",
+                                "inputs": {},
+                                "evidence_dependencies": [],
+                            },
+                        }
+                    )
+                    for index, (worker, template_id) in enumerate(schedule, start=1)
+                ]
+                + [response({"kind": "task_exhausted", "reason": "done"})]
+            )
+
+            def worker_script(worker: str) -> ScriptedModel:
+                responses: list[ModelResponse] = []
+                for index, (assigned, template_id) in enumerate(schedule, start=1):
+                    if assigned != worker:
+                        continue
+                    responses.extend(
+                        [
+                            response({"task_id": f"task-{index}", "tool": actions[template_id]}),
+                            response(
+                                {
+                                    "task_id": f"task-{index}",
+                                    "assessment": "inconclusive",
+                                    "evidence_ids": [],
+                                    "explanation": "session fixture",
+                                }
+                            ),
+                        ]
+                    )
+                return ScriptedModel(responses)
+
+            http_worker = worker_script("HTTPWorker")
+            browser_worker = worker_script("BrowserWorker")
+            tool = ScopedTool(ScopedHTTPTransport(allowed.origin))
+            graph = GraphRunExecutor(
+                planner=planner,
+                http_worker=http_worker,
+                browser_worker=browser_worker,
+                tool=tool,
+                evidence_store=InMemoryEvidenceStore(),
+                flag_matcher=ScriptedFlagMatcher(),
+                execution_mode="live",
+            )
+            finished = await graph.run(state)
+            assert finished.termination_reason is not None
+            assert finished.termination_reason.value == "task_exhausted"
+            assert all(task.status.value == "completed" for task in finished.tasks)
+            private_headers = [
+                headers
+                for (_, path, _), headers in zip(
+                    allowed.requests, allowed.request_headers, strict=True
+                )
+                if path == "/private"
+            ]
+            assert len(private_headers) == 2
+            for headers in private_headers:
+                assert any(
+                    key.lower() == "cookie" and "session=SESSION_SECRET" in value
+                    for key, value in headers.items()
+                ), headers
+
+            prompts = [
+                message.content
+                for model in (planner, http_worker, browser_worker)
+                for request in model.calls
+                for message in request.messages
+            ]
+            assert "SESSION_SECRET" not in finished.model_dump_json()
+            assert all("SESSION_SECRET" not in prompt for prompt in prompts)
+            assert tool.browser._process is None
+            assert not tool.browser._handlers
+            assert not tool.http._streams
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("method", ["GET", "POST"])
@@ -631,6 +947,7 @@ def test_live_request_budget_rejects_extra_redirect(deployment_file: Path) -> No
                         ToolExecution(
                             task_id="task-1",
                             invocation_id="invocation-3",
+                            session_context_id="session:test",
                             specification=HTTPRequest(
                                 kind="http", method="GET", url=allowed.origin, headers={}
                             ),
@@ -664,6 +981,7 @@ def test_http_abort_retains_partial_response_and_closes_stream(
                     ToolExecution(
                         task_id="task-1",
                         invocation_id="invocation-3",
+                        session_context_id="session:test",
                         timeout_seconds=5.0,
                         specification=HTTPRequest(
                             kind="http", method="GET", url=allowed.origin + "/stall", headers={}
@@ -714,6 +1032,7 @@ def test_browser_abort_reaps_worker_during_active_relay(deployment_file: Path) -
                     ToolExecution(
                         task_id="task-1",
                         invocation_id="invocation-3",
+                        session_context_id="session:test",
                         timeout_seconds=15.0,
                         specification=BrowserAction(
                             kind="browser",

@@ -14,6 +14,7 @@ class ScopedTool:
         self.browser = ScopedBrowserTransport(http, action_limit=browser_action_limit)
 
     async def execute(self, execution: ToolExecution, *, capture: ToolCapturePort) -> ToolResult:
+        self.http.bind_session(execution.session_context_id)
         spec = execution.specification
         if isinstance(spec, HTTPRequest):
             adapter: ScopedHTTPTransport | ScopedBrowserTransport = self.http

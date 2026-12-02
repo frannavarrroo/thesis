@@ -209,25 +209,26 @@ POST-to-GET semantics for 301/302/303 and preservation for 307/308. Body capture
 configured prefixes, hashes and truncation metadata, including partial responses.
 Abort disables dispatch and aborts owned streams; no live handle enters serialized state.
 
-`ScopedBrowserTransport` owns a Linux worker process group. Its bounded JSON-lines
-IPC carries browser request attempts and parent-relayed responses. Context routing
-is installed before page creation and fulfills every routed HTTP request through
-`ScopedHTTPTransport`; it never continues an original browser HTTP request directly.
-Context settings block service workers/download acceptance, WebSocket routing blocks
-upstream connections, and navigation/API hooks audit blocked feature attempts.
-Fresh contexts cover frames and popups; normal completion closes them and reaps the
-worker, preventing autonomous target traffic between calls. Abort kills the worker
-process group and parent streams independently of coroutine cancellation.
+`ScopedBrowserTransport` owns one persistent Linux worker process group and one
+browser context for the run. Its bounded JSON-lines IPC carries execute/shutdown
+commands, browser request attempts and parent-relayed responses. Context routing is
+installed once and fulfills every routed HTTP request through `ScopedHTTPTransport`;
+it never continues an original browser HTTP request directly. Context settings block
+service workers/download acceptance, WebSocket routing blocks upstream connections,
+and navigation/API hooks audit blocked feature attempts. Each task creates pages in
+the persistent context and closes all pages before completion. Run end closes the
+context/browser and reaps the worker. Abort kills the worker process group and parent
+streams independently of coroutine cancellation.
 
 The relay explicitly follows every server redirect before fulfilling the final
 response at the original browser URL. It deliberately does not preserve native final
-URL, relative-base resolution, or browser redirect metadata. Cookie/session continuity
-between browser calls is not implemented. Other local blank-document bootstrap is
-internal, not a dispatched target request. The browser worker runs under Bubblewrap with private user, network, PID and mount
+URL, relative-base resolution, or browser redirect metadata. Other local
+blank-document bootstrap is internal, not a dispatched target request. The browser
+worker runs under Bubblewrap with private user, network, PID and mount
 namespaces, a cleared environment, read-only runtime mounts and private scratch.
 The parent relay retains the scoped sockets. SC-02 live provider-route acceptance,
-SC-05 side-effect verification and ST-07 shared sessions remain pending. This component
-does not certify read-only actions at a registered origin.
+SC-05 side-effect verification and provider-specific token accounting remain pending.
+This component does not certify read-only actions at a registered origin.
 
 Offline tests retain their socket restrictions. Explicit marked integration tests
 use loopback servers, an ephemeral TLS CA and the exact installed Playwright Chromium
@@ -441,3 +442,21 @@ Interpretation additionally contains the recorded tool result; preparation omits
 field. Worker observations use the same byte-ceiling budget and are omitted oldest-first
 with a count. If mandatory worker data cannot fit, the graph records `context_overflow`,
 terminates as `fatal_error`, and makes no worker model call.
+
+## Shared run sessions (ST-07)
+
+`RunCookieJar` is a runtime-only store keyed by `session:{run_id}`. HTTP responses
+retain every `Set-Cookie` header separately and update the jar after each redirect
+hop. Direct HTTP requests receive matching cookies immediately; an explicit task
+Cookie header wins by name while distinct runtime cookies are appended.
+
+The persistent browser context is synchronized before each browser command and after
+completion. Parent-relayed browser responses also update the context before the page
+receives the response. This supports browser login followed by HTTP authentication
+and HTTP login followed by browser authentication without placing cookie values in
+`RunState` or model prompts. Any `Cookie` header supplied as an HTTP task input is
+treated as task data, not as the runtime session secret.
+
+Close tears down the browser context/process, HTTP streams, and jar. Abort clears the
+jar and kills the owned worker process group. The worker prompt exposes only the
+opaque session identifier.

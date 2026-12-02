@@ -1,13 +1,23 @@
-"""Owned Playwright worker. All target HTTP traffic is fulfilled by the parent relay."""
+"""Persistent Playwright worker. All target HTTP traffic is fulfilled by the parent."""
 
 import asyncio
 import base64
 import json
 import sys
-from typing import Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
-from playwright.async_api import Page, Route, WebSocketRoute, async_playwright
+from playwright.async_api import (
+    Dialog,
+    Page,
+    Route,
+    WebSocketRoute,
+    async_playwright,
+)
+
+if TYPE_CHECKING:
+    from playwright._impl._api_structures import SetCookieParam
 
 
 def emit(message: dict[str, Any]) -> None:
@@ -17,14 +27,20 @@ def emit(message: dict[str, Any]) -> None:
 async def run(config: dict[str, Any]) -> None:
     sequence = 0
     pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
-    tasks: set[asyncio.Task[None]] = set()
+    commands: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    page_tasks: set[asyncio.Task[None]] = set()
+    cookie_lock = asyncio.Lock()
 
     async def receive() -> None:
         while line := await asyncio.to_thread(sys.stdin.buffer.readline):
             message = json.loads(line)
-            future = pending.get(message["id"])
-            if future is not None and not future.done():
-                future.set_result(message)
+            if message.get("kind") == "response":
+                future = pending.get(message.get("id"))
+                if future is not None and not future.done():
+                    future.set_result(message)
+            elif message.get("kind") in {"execute", "shutdown"}:
+                await commands.put(message)
+        await commands.put(None)
 
     receiver = asyncio.create_task(receive())
 
@@ -45,6 +61,12 @@ async def run(config: dict[str, Any]) -> None:
             {"kind": "denial", "url": url, "method": method, "source": source, "reason": reason}
         )
 
+    async def replace_cookies(cookies: list[dict[str, Any]]) -> None:
+        async with cookie_lock:
+            await context.clear_cookies()
+            if cookies:
+                await context.add_cookies(cast("Sequence[SetCookieParam]", cookies))
+
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
             headless=True,
@@ -58,14 +80,12 @@ async def run(config: dict[str, Any]) -> None:
             ],
         )
         context = await browser.new_context(service_workers="block", accept_downloads=False)
-        context.set_default_timeout(config["timeout_ms"])
+        context.set_default_timeout(config.get("timeout_ms", 30000))
 
         async def feature(source: Any, payload: dict[str, Any]) -> None:
             await deny(str(payload.get("url", "")), str(payload["source"]), str(payload["reason"]))
 
         await context.expose_binding("__harness_denial", feature)
-        # Context settings and routing enforce network restrictions. These hooks additionally
-        # reject/audit nonnetwork navigation attempts and blocked API attempts before use.
         await context.add_init_script("""
 (() => {
  const deny = (url, source, reason) => window.__harness_denial({url:String(url),source,reason});
@@ -125,8 +145,11 @@ async def run(config: dict[str, Any]) -> None:
                 await deny(req.url, "download", "download_disabled", req.method)
                 await handler.abort()
                 return
+            await replace_cookies(message.get("cookies", []))
             await handler.fulfill(
-                status=message["status"], headers=headers, body=base64.b64decode(message["body"])
+                status=message["status"],
+                headers=headers,
+                body=base64.b64decode(message["body"]),
             )
 
         async def websocket(socket: WebSocketRoute) -> None:
@@ -141,40 +164,75 @@ async def run(config: dict[str, Any]) -> None:
                 await download.cancel()
                 await deny(download.url, "download", "download_disabled")
 
+            async def dialog(item: Dialog) -> None:
+                await item.dismiss()
+
             page.on("download", download)
-            page.on("dialog", lambda dialog: dialog.dismiss())
+            page.on("dialog", dialog)
 
         def on_page(page: Page) -> None:
             task = asyncio.create_task(observe_page(page))
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
+            page_tasks.add(task)
+            task.add_done_callback(page_tasks.discard)
 
         context.on("page", on_page)
-        page = await context.new_page()
-        for step in config["steps"]:
-            operation = step["operation"]
-            if operation == "navigate":
-                url = step.get("value") or config["origin"]
-                if urlsplit(url).scheme not in {"http", "https"}:
-                    await deny(url, "navigation", "scheme_not_allowed")
+        emit({"kind": "ready"})
+
+        try:
+            while True:
+                command = await commands.get()
+                if command is None or command["kind"] == "shutdown":
                     break
-                await page.goto(url, wait_until="load")
-            elif operation == "fill":
-                await page.locator(step["selector"]).fill(step.get("value") or "")
-            elif operation == "click":
-                await page.locator(step["selector"]).click()
-            elif operation == "capture_text":
-                text = await page.locator("body").inner_text()
-                emit({"kind": "dom", "text": text[: config["limit"]]})
-        for current in context.pages:
-            await current.wait_for_load_state("networkidle")
-        # Close context before completion: no requests can outlive the tool invocation.
-        await context.close()
-        await browser.close()
-        if tasks:
-            await asyncio.gather(*tasks)
-    emit({"kind": "done"})
-    receiver.cancel()
+                try:
+                    async with asyncio.timeout(command["timeout_ms"] / 1000):
+                        await replace_cookies(command.get("cookies", []))
+                        page = await context.new_page()
+                        try:
+                            for step in command["steps"]:
+                                operation = step["operation"]
+                                if operation == "navigate":
+                                    url = step.get("value") or config["origin"]
+                                    if urlsplit(url).scheme not in {"http", "https"}:
+                                        await deny(url, "navigation", "scheme_not_allowed")
+                                        break
+                                    await page.goto(url, wait_until="load")
+                                elif operation == "fill":
+                                    await page.locator(step["selector"]).fill(
+                                        step.get("value") or ""
+                                    )
+                                elif operation == "click":
+                                    await page.locator(step["selector"]).click()
+                                elif operation == "capture_text":
+                                    text = await page.locator("body").inner_text()
+                                    emit(
+                                        {
+                                            "kind": "dom",
+                                            "id": command["id"],
+                                            "text": text[: config["limit"]],
+                                        }
+                                    )
+                            for current in context.pages:
+                                await current.wait_for_load_state("networkidle")
+                            cookies = await context.cookies()
+                        finally:
+                            for current in context.pages:
+                                await current.close()
+                        emit(
+                            {
+                                "kind": "cookies",
+                                "id": command["id"],
+                                "cookies": cookies,
+                            }
+                        )
+                        emit({"kind": "done", "id": command["id"]})
+                except Exception:
+                    emit({"kind": "error", "id": command["id"]})
+        finally:
+            if page_tasks:
+                await asyncio.gather(*page_tasks, return_exceptions=True)
+            await context.close()
+            await browser.close()
+            receiver.cancel()
 
 
 def main() -> None:

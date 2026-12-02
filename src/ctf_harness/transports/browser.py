@@ -1,4 +1,4 @@
-"""Playwright process relay: only parent-owned guarded HTTP streams contact targets."""
+"""Persistent Playwright process relay; only parent HTTP streams contact targets."""
 
 import asyncio
 import base64
@@ -25,24 +25,126 @@ class ScopedBrowserTransport:
         self.action_limit = action_limit
         self._process: asyncio.subprocess.Process | None = None
         self._closed = False
+        self._busy = False
+        self._worker_ready = False
         self._handlers: set[asyncio.Task[None]] = set()
+        self._command_sequence = 0
+        self._write_lock = asyncio.Lock()
 
     def abort(self) -> None:
         self._closed = True
         self.http.abort()
-        if self._process is not None:
+        if self._process is not None and self._process.returncode is None:
             try:
                 os.killpg(self._process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
 
-    async def close(self) -> None:
-        self.abort()
+    async def _settle_handlers(self) -> None:
         if self._handlers:
             await asyncio.gather(*self._handlers, return_exceptions=True)
-        if self._process is not None:
-            await self._process.wait()
+
+    @staticmethod
+    def _close_transport(process: asyncio.subprocess.Process) -> None:
+        transport = getattr(process, "_transport", None)
+        if transport is not None:
+            transport.close()
+
+    async def _kill_process(self) -> None:
+        process = self._process
+        if process is None:
+            return
+        if process.returncode is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        await process.wait()
+        self._close_transport(process)
+        self._process = None
+        self._worker_ready = False
+
+    async def close(self) -> None:
+        if not self._closed and self._process is not None:
+            stdin = self._process.stdin
+            if stdin is not None:
+                try:
+                    await self._send({"kind": "shutdown"})
+                    stdin.close()
+                    await stdin.wait_closed()
+                    await self._process.wait()
+                    self._close_transport(self._process)
+                except (BrokenPipeError, ConnectionError, OSError):
+                    pass
+                except asyncio.CancelledError:
+                    await self._kill_process()
+                    raise
+        self._closed = True
+        if self._process is not None and self._process.returncode is None:
+            await self._kill_process()
+        elif self._process is not None:
+            self._close_transport(self._process)
+            self._process = None
+        self._worker_ready = False
+        await self._settle_handlers()
         await self.http.close()
+
+    async def _send(self, message: dict[str, Any]) -> None:
+        process = self._process
+        if process is None or process.stdin is None or process.returncode is not None:
+            raise RuntimeError("browser_unavailable")
+        async with self._write_lock:
+            process.stdin.write(json.dumps(message).encode() + b"\n")
+            await process.stdin.drain()
+
+    @staticmethod
+    async def _read(process: asyncio.subprocess.Process) -> dict[str, Any] | None:
+        if process.stdout is None:
+            raise RuntimeError("browser_unavailable")
+        line = await process.stdout.readline()
+        if not line:
+            return None
+        message = json.loads(line)
+        if not isinstance(message, dict):
+            raise RuntimeError("browser_protocol_error")
+        return message
+
+    async def _ensure_worker(self) -> None:
+        if self._process is not None and self._process.returncode is None:
+            if self._worker_ready:
+                return
+        process = await asyncio.create_subprocess_exec(
+            *browser_command(),
+            env={},
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
+            limit=4 * self.http.limit + 65536,
+        )
+        self._process = process
+        if self._closed:
+            await self._kill_process()
+            raise RuntimeError("browser_unavailable")
+        if process.stdin is None or process.stdout is None:
+            await self._kill_process()
+            raise RuntimeError("browser_unavailable")
+        marker = await process.stdout.readline()
+        if marker != b"sc02-worker-ready\n":
+            await self._kill_process()
+            raise RuntimeError("browser_isolation_unavailable")
+        await self._send({"origin": self.http.origin, "limit": self.http.limit})
+        while True:
+            message = await self._read(process)
+            if message is None:
+                await self._kill_process()
+                raise RuntimeError("browser_worker_failed")
+            if message.get("kind") == "ready":
+                self._worker_ready = True
+                return
+            if message.get("kind") == "error":
+                await self._kill_process()
+                raise RuntimeError("browser_worker_failed")
 
     async def execute(self, execution: ToolExecution, *, capture: ToolCapturePort) -> ToolResult:
         spec = execution.specification
@@ -66,33 +168,19 @@ class ScopedBrowserTransport:
                         ),
                         str(error),
                     )
-        if self._closed or self._process is not None:
+        if self._closed or self._busy:
             raise RuntimeError("browser_unavailable")
-        process = await asyncio.create_subprocess_exec(
-            *browser_command(),
-            env={},
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True,
-            limit=4 * self.http.limit + 65536,
-        )
-        self._process = process
-        if self._closed:
-            self.abort()
-        assert process.stdin is not None and process.stdout is not None
-        stdin = process.stdin
-        config = {
-            "origin": self.http.origin,
-            "limit": self.http.limit,
-            "timeout_ms": execution.timeout_seconds * 1000,
-            "steps": [step.model_dump(mode="json") for step in spec.steps],
-        }
+        if self.http.cookies is None:
+            raise RuntimeError("session_not_bound")
+        self._busy = True
         errors: list[BaseException] = []
         completed = False
 
         async def handle(message: dict[str, Any]) -> None:
             try:
+                cookies = self.http.cookies
+                if cookies is None:
+                    raise RuntimeError("session_not_bound")
                 if message["kind"] == "denial":
                     capture.deny_request(
                         RequestAttempt(
@@ -106,6 +194,7 @@ class ScopedBrowserTransport:
                         ),
                         message["reason"],
                     )
+                    return
                 response = await self.http.request(
                     execution,
                     capture,
@@ -115,29 +204,54 @@ class ScopedBrowserTransport:
                     base64.b64decode(message["body"], validate=True),
                     source=message["source"],
                 )
-                excluded = {"connection", "transfer-encoding", "content-length"}
-                reply = {
-                    "id": message["id"],
-                    "status": response.status,
-                    "headers": {
-                        key: value for key, value in response.headers.items() if key not in excluded
-                    },
-                    "body": base64.b64encode(response.body).decode(),
+                excluded = {
+                    "connection",
+                    "content-length",
+                    "set-cookie",
+                    "transfer-encoding",
                 }
-                stdin.write(json.dumps(reply).encode() + b"\n")
-                await stdin.drain()
+                await self._send(
+                    {
+                        "kind": "response",
+                        "id": message["id"],
+                        "status": response.status,
+                        "headers": {
+                            key: value
+                            for key, value in response.headers.items()
+                            if key not in excluded
+                        },
+                        "body": base64.b64encode(response.body).decode(),
+                        "cookies": cookies.browser_cookies(),
+                    }
+                )
+            except PolicyViolation as error:
+                errors.append(error)
+                self.abort()
             except Exception as error:
                 errors.append(error)
                 self.abort()
 
         try:
             async with asyncio.timeout(execution.timeout_seconds):
-                if await process.stdout.readline() != b"sc02-worker-ready\n":
-                    raise RuntimeError("browser_isolation_unavailable")
-                stdin.write(json.dumps(config).encode() + b"\n")
-                await stdin.drain()
-                while line := await process.stdout.readline():
-                    message = json.loads(line)
+                await self._ensure_worker()
+                assert self.http.cookies is not None
+                self._command_sequence += 1
+                command_id = self._command_sequence
+                await self._send(
+                    {
+                        "kind": "execute",
+                        "id": command_id,
+                        "timeout_ms": execution.timeout_seconds * 1000,
+                        "steps": [step.model_dump(mode="json") for step in spec.steps],
+                        "cookies": self.http.cookies.browser_cookies(),
+                    }
+                )
+                process = self._process
+                assert process is not None
+                while True:
+                    message = await self._read(process)
+                    if message is None:
+                        break
                     if message["kind"] in {"request", "denial"}:
                         task = asyncio.create_task(handle(message))
                         self._handlers.add(task)
@@ -163,24 +277,28 @@ class ScopedBrowserTransport:
                                 ),
                             )
                         )
+                    elif message["kind"] == "cookies":
+                        self.http.cookies.replace_from_browser(message["cookies"])
                     elif message["kind"] == "done":
                         completed = True
                         break
                     elif message["kind"] == "error":
                         raise RuntimeError("browser_execution_failed")
-                if self._handlers:
-                    await asyncio.gather(*self._handlers, return_exceptions=True)
+                await self._settle_handlers()
                 if errors:
                     raise errors[0]
                 if not completed:
                     raise RuntimeError("browser_worker_failed")
+        except BaseException:
+            self.abort()
+            raise
         finally:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            await process.wait()
-            self._process = None
+            self._busy = False
+            if self._closed:
+                await self._kill_process()
+                await self._settle_handlers()
         return ToolResult(
-            task_id=execution.task_id, invocation_id=execution.invocation_id, evidence_ids=()
+            task_id=execution.task_id,
+            invocation_id=execution.invocation_id,
+            evidence_ids=(),
         )

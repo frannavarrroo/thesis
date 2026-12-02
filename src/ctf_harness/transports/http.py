@@ -15,12 +15,14 @@ from ctf_harness.contracts.labs import normalize_origin
 from ctf_harness.contracts.tasks import HTTPRequest, ToolResult
 from ctf_harness.ports import EvidenceWrite, ToolCapturePort, ToolExecution
 from ctf_harness.scope import scoped_url
+from ctf_harness.sessions import RunCookieJar
 
 
 @dataclass(frozen=True)
 class HTTPResponse:
     status: int
     headers: dict[str, str]
+    set_cookie_headers: tuple[str, ...]
     body: bytes
     url: str
     truncated: bool
@@ -46,9 +48,22 @@ class ScopedHTTPTransport:
         self._streams: set[asyncio.StreamWriter] = set()
         self._closed = False
         self._sequence = 0
+        self._session_context_id: str | None = None
+        self.cookies: RunCookieJar | None = None
+
+    def bind_session(self, session_context_id: str) -> None:
+        if self._closed:
+            raise RuntimeError("transport_closed")
+        if self._session_context_id is None:
+            self._session_context_id = session_context_id
+            self.cookies = RunCookieJar(session_context_id, self.origin)
+        elif self._session_context_id != session_context_id:
+            raise ValueError("session_context_mismatch")
 
     def abort(self) -> None:
         self._closed = True
+        if self.cookies is not None:
+            self.cookies.clear()
         for stream in tuple(self._streams):
             stream.transport.abort()
 
@@ -61,6 +76,7 @@ class ScopedHTTPTransport:
         spec = execution.specification
         if not isinstance(spec, HTTPRequest):
             raise ValueError("HTTP transport requires HTTP specification")
+        self.bind_session(execution.session_context_id)
         async with asyncio.timeout(execution.timeout_seconds):
             await self.request(
                 execution,
@@ -85,6 +101,8 @@ class ScopedHTTPTransport:
         *,
         source: str = "http",
     ) -> HTTPResponse:
+        if self.cookies is None:
+            raise RuntimeError("session_not_bound")
         while True:
             self._sequence += 1
             attempt = RequestAttempt(
@@ -103,10 +121,11 @@ class ScopedHTTPTransport:
             except ValueError as error:
                 capture.deny_request(attempt, str(error))
                 raise
+            effective_headers = self._with_session_cookies(normalized, headers)
             authority = urlsplit(normalized).netloc
             if any(
                 value.lower() != authority
-                for key, value in headers.items()
+                for key, value in effective_headers.items()
                 if key.lower() == "host"
             ):
                 capture.deny_request(attempt, "host_override")
@@ -121,12 +140,13 @@ class ScopedHTTPTransport:
                     attempt.request_id,
                     method,
                     normalized,
-                    headers,
+                    effective_headers,
                     body,
                 ),
-                headers=headers,
+                headers=effective_headers,
                 body=body,
             )
+            self.cookies.update_from_set_cookie(normalized, response.set_cookie_headers)
             location = response.headers.get("location")
             if response.status not in {301, 302, 303, 307, 308} or location is None:
                 return response
@@ -138,6 +158,18 @@ class ScopedHTTPTransport:
                     for key, value in headers.items()
                     if key.lower() not in {"content-type", "content-length"}
                 }
+
+    def _with_session_cookies(self, url: str, headers: dict[str, str]) -> dict[str, str]:
+        assert self.cookies is not None
+        explicit = next(
+            (value for key, value in headers.items() if key.lower() == "cookie"),
+            None,
+        )
+        merged = {key: value for key, value in headers.items() if key.lower() != "cookie"}
+        value = self.cookies.cookie_header(url, explicit)
+        if value:
+            merged["Cookie"] = value
+        return merged
 
     async def _once(
         self,
@@ -164,6 +196,7 @@ class ScopedHTTPTransport:
         connection = h11.Connection(h11.CLIENT)
         retained = bytearray()
         response_headers: dict[str, str] = {}
+        set_cookie_headers: list[str] = []
         status = 0
         truncated = False
         finished = False
@@ -211,6 +244,11 @@ class ScopedHTTPTransport:
                         key.decode("ascii").lower(): value.decode("latin-1")
                         for key, value in event.headers
                     }
+                    set_cookie_headers = [
+                        value.decode("latin-1")
+                        for key, value in event.headers
+                        if key.lower() == b"set-cookie"
+                    ]
                 elif isinstance(event, h11.Data):
                     remaining = self.limit - len(retained)
                     retained.extend(event.data[:remaining])
@@ -221,7 +259,14 @@ class ScopedHTTPTransport:
                     finished = True
                 elif isinstance(event, h11.ConnectionClosed):
                     raise OSError("incomplete_response")
-            return HTTPResponse(status, response_headers, bytes(retained), url, truncated)
+            return HTTPResponse(
+                status,
+                response_headers,
+                tuple(set_cookie_headers),
+                bytes(retained),
+                url,
+                truncated,
+            )
         finally:
             writer.transport.abort()
             self._streams.discard(writer)

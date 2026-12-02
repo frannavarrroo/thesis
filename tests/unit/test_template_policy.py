@@ -6,8 +6,9 @@ from pydantic import ValidationError
 
 from ctf_harness.config import inspect_configuration
 from ctf_harness.contracts.labs import ActionTemplate, RequestRule
+from ctf_harness.contracts.tasks import HTTPRequest
 from ctf_harness.scope import PolicyViolation
-from ctf_harness.template_policy import authorize_request
+from ctf_harness.template_policy import authorize_action, authorize_request
 
 
 @pytest.mark.parametrize(
@@ -51,6 +52,32 @@ def test_closed_form_and_query_rules(query: str, body: bytes, allowed: bool) -> 
     else:
         with pytest.raises(PolicyViolation, match="template_request_denied"):
             authorize_request(template, "POST", url, headers, body)
+
+
+def test_cookie_header_can_be_merged_by_runtime_session() -> None:
+    template = ActionTemplate(
+        template_id="session-read",
+        revision="1",
+        description="Session fixture",
+        methods=("GET",),
+        endpoint_paths=("/",),
+        parameter_constraints={},
+        browser_steps=(),
+        expected_side_effects=(),
+        review_reference="fixture",
+        enabled=True,
+        request_rules=(RequestRule(method="GET", path="/"),),
+    )
+    authorize_action(
+        template,
+        HTTPRequest(
+            kind="http",
+            method="GET",
+            url="http://example.invalid/",
+            headers={"Cookie": "explicit=task-value"},
+        ),
+        "http://example.invalid",
+    )
 
 
 @pytest.mark.parametrize("failure", ["missing", "stale", "lab_revision", "valid"])

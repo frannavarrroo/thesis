@@ -35,7 +35,7 @@ from ctf_harness.contracts.tasks import (
     WorkerResult,
 )
 
-PROMPT_REVISION = "prompts-st06-v1"
+PROMPT_REVISION = "prompts-st07-v1"
 PLANNER_PROMPT_REVISION = PROMPT_REVISION
 PLANNER_HISTORY_LIMIT = 6
 type WorkerStage = Literal["worker_prepare", "worker_interpret"]
@@ -207,7 +207,7 @@ class PlannerUntrustedData(Record):
 
 class PlannerProjection(Record):
     schema_version: Literal["2"] = "2"
-    prompt_revision: Literal["prompts-st06-v1"] = "prompts-st06-v1"
+    prompt_revision: Literal["prompts-st07-v1"] = "prompts-st07-v1"
     budget: PromptBudget
     trusted_context: PlannerTrustedContext
     untrusted_data: PlannerUntrustedData
@@ -289,7 +289,7 @@ type WorkerUntrustedData = Annotated[
 
 class WorkerProjection(Record):
     schema_version: Literal["1"] = "1"
-    prompt_revision: Literal["prompts-st06-v1"] = "prompts-st06-v1"
+    prompt_revision: Literal["prompts-st07-v1"] = "prompts-st07-v1"
     budget: PromptBudget
     trusted_context: WorkerTrustedContext
     untrusted_data: WorkerUntrustedData

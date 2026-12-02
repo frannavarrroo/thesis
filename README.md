@@ -254,17 +254,19 @@ POST changes to GET on 301/302/303 and is retained on 307/308. Host overrides ar
 rejected. Retained bodies and partial responses are bounded by `stored_response_bytes`.
 No response decompression or full capture/reporting guarantee is claimed here.
 
-The Playwright worker owns a fresh context per tool call. All routed HTTP requests
-are fulfilled by the parent HTTP relay, including frames, popups and subresources.
-Service workers, WebSockets and accepted downloads are disabled. HTTP redirects
-are followed by the relay, and the final response is fulfilled at the original
-browser URL: final-URL metadata and relative resource resolution can differ from
-native redirects. This is an explicit compatibility limit. Browser sessions/cookies
-do not persist between tool calls; ST-07 remains deferred.
+The Playwright worker owns one persistent browser context per run. All routed HTTP
+requests are fulfilled by the parent HTTP relay, including frames, popups and
+subresources. Service workers, WebSockets and accepted downloads are disabled. HTTP
+redirects are followed by the relay, and the final response is fulfilled at the
+original browser URL: final-URL metadata and relative resource resolution can differ
+from native redirects. This is an explicit compatibility limit.
 
 Abort closes parent streams and terminates the owned browser process group. Normal
-completion closes the context and reaps its worker before returning. The live graph requires an enabled SC-04 template for each tool action. SC-05
-covers independent verification of side effects.
+completion closes the context, reaps its worker, and clears the shared cookie jar.
+HTTP and browser tasks use that run-scoped jar, including browser-to-HTTP and
+HTTP-to-browser cookie synchronization. Cookie values stay outside serialized state
+and prompts. The live graph requires an enabled SC-04 template for each tool action.
+SC-05 covers independent verification of side effects.
 Existing vulnerability labs and provider connections are not enabled automatically.
 
 Install the browser required by the locked Playwright package, then run acceptance:

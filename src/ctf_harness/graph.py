@@ -500,6 +500,7 @@ class _Controller:
         execution = ToolExecution(
             task_id=task.task_id,
             invocation_id=invocation,
+            session_context_id=f"session:{state.run_id}",
             specification=task.tool_specification,
             timeout_seconds=state.config.deployment.limits.tool_call_seconds,
         )

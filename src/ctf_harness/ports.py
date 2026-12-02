@@ -43,6 +43,7 @@ class ModelPort(Protocol):
 class ToolExecution(Record):
     task_id: Identifier
     invocation_id: Identifier
+    session_context_id: Identifier
     specification: ToolSpecification
     timeout_seconds: PositiveSeconds
 
