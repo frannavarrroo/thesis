@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +37,7 @@ from ctf_harness.ports import (
     ToolExecution,
     ToolTimeoutError,
 )
+from ctf_harness.regex_matcher import PythonRegexFlagMatcher
 from ctf_harness.runtime import RunOutcome
 from ctf_harness.sessions import empty_session_context
 from ctf_harness.testing.capture import InMemoryEvidenceStore, ScriptedFlagMatcher
@@ -391,7 +393,6 @@ def test_persistence_failure_retains_earlier_capture(deployment_file: Path) -> N
     [
         match("missing"),
         match(end=100),
-        match(end=7),
         match(text="FAKE"),
     ],
 )
@@ -407,20 +408,19 @@ def test_ungrounded_match_cannot_set_flag(bad_match: FlagMatch, deployment_file:
     assert terminal.tasks[0].error_code == "flag_matcher_failed"
 
 
-@pytest.mark.parametrize("failure", [TimeoutError("PRIVATE"), RuntimeError("PRIVATE")])
-def test_matcher_failure_keeps_earlier_match(failure: Exception, deployment_file: Path) -> None:
+def test_first_match_stops_later_matching(deployment_file: Path) -> None:
+    matcher = ScriptedFlagMatcher({"e-1": (match(),), "e-2": RuntimeError("PRIVATE")})
     executor, state, _, _, _, _ = setup_graph(
         deployment_file,
         [request(), evidence(), evidence("e-2")],
-        matcher=ScriptedFlagMatcher({"e-1": (match(),), "e-2": failure}),
+        matcher=matcher,
     )
     terminal = asyncio.run(executor.run(state))
     assert terminal.termination_reason == TerminationReason.FLAG_FOUND
     assert terminal.flag_matches == (match(),)
     assert len(terminal.evidence_index) == 2
-    assert terminal.tasks[0].error_code == (
-        "regex_timeout" if isinstance(failure, TimeoutError) else "flag_matcher_failed"
-    )
+    assert len(matcher.calls) == 1
+    assert terminal.tasks[0].error_code is None
 
 
 def test_missing_dependencies_do_not_silently_drop_evidence(deployment_file: Path) -> None:
@@ -463,6 +463,8 @@ def test_execute_outcome_serializes_retained_data(deployment_file: Path) -> None
     assert outcome.evidence_index[0].evidence_id == "e-1"
     assert outcome.request_records[0].request_id == "r-1"
     assert outcome.requests_started == 1
+    assert outcome.regex_metadata is not None
+    assert outcome.regex_metadata.engine == "scripted"
     assert store.read(EvidenceReference(evidence_id="e-1"))
 
 
@@ -521,6 +523,62 @@ def test_match_text_preserves_whitespace_and_unicode(deployment_file: Path) -> N
     assert terminal.flag_matches == (grounded,)
 
 
+def test_real_matcher_records_metadata_and_selects_first_evidence(
+    deployment_file: Path,
+) -> None:
+    executor, state, _, _, _, _ = setup_graph(
+        deployment_file,
+        [
+            evidence("e-1", b"later FLAG"),
+            evidence("e-2", b"FLAG earlier"),
+        ],
+        matcher=PythonRegexFlagMatcher(),
+    )
+    terminal = asyncio.run(executor.run(state))
+    assert terminal.termination_reason == TerminationReason.FLAG_FOUND
+    assert terminal.regex_metadata is not None
+    assert terminal.regex_metadata.engine == "python-re"
+    assert terminal.regex_metadata.flags == ()
+    assert len(terminal.flag_matches) == 1
+    match_value = terminal.flag_matches[0]
+    assert match_value.evidence_id == "e-1"
+    assert (match_value.start, match_value.end, match_value.text) == (6, 10, "FLAG")
+    assert terminal.evidence_index[0].truncated
+
+
+def test_real_matcher_ignores_zero_length_lookahead(deployment_file: Path) -> None:
+    executor, state, _, _, _, _ = setup_graph(
+        deployment_file,
+        [evidence(content=b"FLAG")],
+        matcher=PythonRegexFlagMatcher(),
+    )
+    data = state.model_dump()
+    data["config"]["inputs"]["flag_regex"] = "(?=FLAG)"
+    state = RunState.model_validate(data)
+    terminal = asyncio.run(executor.run(state))
+    assert not terminal.flag_matches
+    assert terminal.termination_reason == TerminationReason.TASK_EXHAUSTED
+
+
+def test_real_matcher_timeout_is_fatal(
+    deployment_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    matcher = PythonRegexFlagMatcher()
+    monkeypatch.setattr(
+        matcher,
+        "worker_command",
+        lambda: [sys.executable, "-c", "import time; time.sleep(30)"],
+    )
+    executor, state, _, _, _, _ = setup_graph(
+        deployment_file,
+        [evidence(content=b"FLAG")],
+        matcher=matcher,
+    )
+    terminal = asyncio.run(executor.run(state))
+    assert terminal.termination_reason == TerminationReason.FATAL_ERROR
+    assert terminal.tasks[0].error_code == "regex_timeout"
+
+
 def test_flag_returned_with_partial_transport_error(deployment_file: Path) -> None:
     partial = ToolResult(
         task_id="task-1",
@@ -552,7 +610,7 @@ def test_later_bad_match_does_not_erase_valid_match(deployment_file: Path) -> No
     terminal = asyncio.run(executor.run(state))
     assert terminal.termination_reason == TerminationReason.FLAG_FOUND
     assert terminal.flag_matches == (match(),)
-    assert terminal.tasks[0].error_code == "flag_matcher_failed"
+    assert terminal.tasks[0].error_code is None
 
 
 def test_capture_error_is_latched_when_tool_swallows_it(deployment_file: Path) -> None:

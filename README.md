@@ -87,7 +87,7 @@ and registered-origin validation. IN-02 preflight also compiles the regex and re
 patterns matching the empty string before invoking the executor. Python's `re`
 engine is used without extra flags; inline flags remain supported and pattern text
 is preserved. A pattern such as `(?=FLAG)` is accepted because it cannot match `""`;
-ignoring zero-length matches on response text remains future FL-01 work.
+runtime matching ignores its zero-length matches on response text.
 
 Regex preflight runs in an isolated Python subprocess with the installed
 `limits.regex_seconds` budget covering worker startup, compilation, and checking
@@ -173,10 +173,12 @@ accepting metadata. It closes to further writes when the tool settles.
 Construct `GraphRunExecutor` with `evidence_store` and `flag_matcher` to accept evidence.
 For offline use, `InMemoryEvidenceStore` and `ScriptedFlagMatcher` live in
 `ctf_harness.testing.capture`. Use a fresh store per run: evidence IDs are run-local.
-`ScriptedFlagMatcher` returns supplied matches and never executes a regex. The
-controller checks match offsets and exact text against stored decoded evidence;
-only textual response bodies and DOM text reach the matcher. Real bounded matching
-remains FL-01/FL-02 work. Missing capture dependencies fail explicitly.
+`ScriptedFlagMatcher` returns supplied matches and never executes a regex.
+`PythonRegexFlagMatcher` runs each retained-evidence search in an isolated stdlib
+`re` worker with the configured deadline, ignores zero-length matches, and keeps only
+the first match by evidence commit order and character offset. The controller checks
+offsets and exact text against stored decoded evidence; only textual response bodies
+and DOM text reach the matcher. Missing capture dependencies fail explicitly.
 
 The controller commits accepted evidence, started requests, and validated matches
 before the post-tool guard, even after partial-response errors. Request counts

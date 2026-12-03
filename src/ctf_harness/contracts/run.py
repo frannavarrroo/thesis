@@ -16,6 +16,7 @@ from ctf_harness.contracts.evidence import (
 )
 from ctf_harness.contracts.findings import Finding, Hypothesis, Observation
 from ctf_harness.contracts.labs import ActionTemplate, normalize_origin
+from ctf_harness.contracts.regex import RegexMetadata
 from ctf_harness.contracts.tasks import TaskRecord, WorkerResult
 
 
@@ -45,6 +46,7 @@ class RunState(Record):
     schema_version: Literal["1"] = "1"
     run_id: Identifier
     config: RunConfiguration
+    regex_metadata: RegexMetadata | None = None
     phase: Phase = Phase.RECONNAISSANCE
     objective: Identifier | None = None
     active_task_id: Identifier | None = None
@@ -244,6 +246,8 @@ def validate_transition(before: RunState, after: RunState) -> None:
         and after.termination_reason != before.termination_reason
     ):
         raise ValueError("termination reason is immutable")
+    if before.regex_metadata is not None and after.regex_metadata != before.regex_metadata:
+        raise ValueError("regex metadata is immutable")
     for name in ("evidence_index", "observations", "execution_events"):
         previous = getattr(before, name)
         if getattr(after, name)[: len(previous)] != previous:

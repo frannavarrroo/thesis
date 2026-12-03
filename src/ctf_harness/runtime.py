@@ -10,6 +10,7 @@ from ctf_harness.contracts.evidence import (
     FlagMatch,
     RequestRecord,
 )
+from ctf_harness.contracts.regex import RegexMetadata
 from ctf_harness.contracts.run import RunInputs, RunState
 from ctf_harness.contracts.tasks import TaskRecord
 from ctf_harness.rejected_output import RejectedOutputArtifact
@@ -27,6 +28,7 @@ class RunOutcome(Record):
     iterations_used: Counter
     requests_started: Counter
     execution_mode: Literal["mock", "live"]
+    regex_metadata: RegexMetadata | None = None
     rejected_outputs: tuple[RejectedOutputArtifact, ...] = ()
     evidence_storage_failed: bool = False
     diagnostic_code: Identifier | None = None
@@ -50,6 +52,7 @@ def failure_outcome(state: RunState, diagnostic_code: str) -> RunOutcome:
         iterations_used=state.iterations_used,
         requests_started=state.requests_started,
         execution_mode="mock",
+        regex_metadata=state.regex_metadata,
         diagnostic_code=diagnostic_code,
         tasks=state.tasks,
         evidence_index=state.evidence_index,

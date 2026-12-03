@@ -139,6 +139,8 @@ class GraphRunExecutor:
         state = RunState.model_validate(state.model_dump())
         if state != RunState(run_id=state.run_id, config=state.config):
             raise ValueError("graph requires fresh initialized state")
+        if self._matcher is not None:
+            state = _commit(state, regex_metadata=self._matcher.metadata)
         if self._broken:
             raise SupervisionError("executor_unusable")
         if self._running:
@@ -857,6 +859,7 @@ class _Controller:
             iterations_used=state.iterations_used,
             requests_started=state.requests_started,
             execution_mode=self.execution_mode,
+            regex_metadata=state.regex_metadata,
             rejected_outputs=tuple(
                 RejectedOutputArtifact.model_validate(event.details)
                 for event in state.execution_events

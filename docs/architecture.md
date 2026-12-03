@@ -180,9 +180,11 @@ each redirect and browser relay request. The live graph also enforces SC-04 rule
 AR-06 commits accepted captures and completed matches after real cancellation.
 No matching starts once shutdown begins; interrupted matching records
 `matching_incomplete`, while earlier grounded matches retain their precedence.
-Actual regex execution remains deferred: the async matcher contract and hanging
-doubles establish timer behavior only. IN-02's separate subprocess preflight stays
-unchanged. All adapters, controller callbacks and local stores must be nonblocking;
+FL-01 matching runs in an isolated Python `re` subprocess per eligible evidence item,
+with startup and I/O inside `regex_seconds`. Zero-length matches are skipped, and the
+first nonempty match in evidence commit order is retained. Engine/version/flags are
+recorded in run state. IN-02's separate subprocess preflight stays unchanged. All
+adapters, controller callbacks and local stores must be nonblocking;
 CPU-bound or abort-resistant code requires process isolation. Asyncio timers do not
 provide a hard real-time bound against blocking code or scheduler delays. A violating
 pending task can still prevent event-loop shutdown, even though target abort is

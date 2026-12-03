@@ -4,6 +4,7 @@ from collections.abc import Mapping
 
 from ctf_harness.capture import decoded
 from ctf_harness.contracts.evidence import EvidenceReference, FlagMatch
+from ctf_harness.contracts.regex import RegexMetadata
 from ctf_harness.ports import EvidenceWrite
 
 
@@ -35,10 +36,17 @@ class ScriptedFlagMatcher:
     """Returns supplied matches; never executes the configured regex."""
 
     def __init__(
-        self, responses: Mapping[str, tuple[FlagMatch, ...] | Exception] | None = None
+        self,
+        responses: Mapping[str, tuple[FlagMatch, ...] | Exception] | None = None,
+        *,
+        metadata: RegexMetadata | None = None,
     ) -> None:
         self.responses = dict(responses or {})
         self.calls: list[tuple[EvidenceWrite, str, float]] = []
+        self.metadata = metadata or RegexMetadata(
+            engine="scripted",
+            version="fixture",
+        )
 
     def abort(self) -> None:
         pass

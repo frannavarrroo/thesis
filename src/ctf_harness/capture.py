@@ -183,16 +183,22 @@ class CaptureCollector:
                     state.config.deployment.limits.regex_seconds,
                     "regex_timeout",
                 )
+                found = False
                 for raw in sorted(matches, key=lambda match: match.start):
                     match = FlagMatch.model_validate(raw.model_dump())
+                    if match.end <= match.start:
+                        continue
                     if (
                         match.evidence_id != metadata.evidence_id
-                        or match.end <= match.start
                         or match.end > len(text)
                         or text[match.start : match.end] != match.text
                     ):
                         raise ValueError("ungrounded match")
                     self.matches.append(match)
+                    found = True
+                    break
+                if found:
+                    break
             except SupervisionError:
                 raise
             except OperationExpired as error:
@@ -204,5 +210,7 @@ class CaptureCollector:
                 break
             except TimeoutError:
                 self.errors.append("regex_timeout")
+                break
             except Exception:
                 self.errors.append("flag_matcher_failed")
+                break

@@ -17,6 +17,7 @@ from ctf_harness.contracts.evidence import (
     RequestAttempt,
     RequestRecord,
 )
+from ctf_harness.contracts.regex import RegexMetadata
 from ctf_harness.contracts.session import SessionContextSnapshot
 from ctf_harness.contracts.tasks import ToolResult, ToolSpecification
 
@@ -82,6 +83,9 @@ class ToolCapturePort(Protocol):
 
 
 class FlagMatcher(Protocol):
+    @property
+    def metadata(self) -> RegexMetadata: ...
+
     def abort(self) -> None: ...
 
     async def match(
