@@ -97,7 +97,7 @@ def test_component_validation_reference_must_resolve(deployment_file: Path) -> N
 def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
     configuration = inspect_configuration(deployment_file).configuration
     assert configuration.schema_version == "2"
-    assert configuration.versions.prompt_revision == "prompts-st08-v1"
+    assert configuration.versions.prompt_revision == "prompts-st09-v1"
     assert configuration.model.tokenizer == "utf8-byte-ceiling-v1"
     assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
 

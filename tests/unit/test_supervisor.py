@@ -215,7 +215,7 @@ def models(tasks: int = 1, *, browser: bool = False) -> tuple[ScriptedModel, Scr
                         "vulnerability_class": "reconnaissance",
                         "template_id": "test",
                         "template_revision": "1",
-                        "inputs": {},
+                        "inputs": {"step": index},
                         "evidence_dependencies": [],
                     },
                 }

@@ -34,7 +34,6 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 | --- | --- |
 | Controller extensions | Complete live policy signals; snapshot validation and offline async supervision exist. |
 | Planner/workers | LangChain-backed typed proposals and prepare/interpret stages. |
-| Policy extensions | Fingerprint-based retry/deduplication policy. |
 | Transport/runtime extensions | Provider isolation, shared sessions and full policy; scoped HTTP/Playwright transport exists. |
 | Evidence | Persistent artifacts and live capture; injected in-memory capture commits exist. |
 | Validation | Evaluate registered observables against captured evidence. |
@@ -105,8 +104,8 @@ outcomes default to mock (explicit scoped-transport injection may select live), 
 isolation remains pending.
 
 Prepared tasks commit canonical ST-08 context and action fingerprints. Planned tasks
-carry no canonical fingerprints. ST-09 deduplication remains deferred. Full report
-files and persistent rejected-output artifacts remain deferred.
+carry no canonical fingerprints. ST-09 deduplication and controlled retries use those
+identities. Full report files and persistent rejected-output artifacts remain deferred.
 
 ## Capture commits (AR-06)
 
@@ -475,3 +474,18 @@ evidence. Cookie changes produce sanitized `network_event` artifacts containing 
 digest, and version but never values. The controller advances its run context version
 before preparing an action when the canonical context changes; time alone does not.
 Dispatch rechecks the live session snapshot against the prepared context fingerprint.
+
+## Deduplication and controlled retries (ST-09)
+
+Each prepared action also has a context-independent identity. Once an action has
+been dispatched, a later matching identity is denied unless its proposal references
+that prior attempt and cites newly added evidence. New evidence means evidence in the
+current material context that was absent from the referenced attempt; free-text
+justifications do not qualify.
+
+The prior task must have dispatched the same identity, cannot itself be a retry, and
+may be retried only once. Retry chains are rejected and do not reset the allowance.
+Denied attempts record a policy denial, reject the task, select `policy_violation`,
+and make no tool call. Accepted retries record the prior task, identity, changed
+evidence, and new context version. Deduplication remains run-local; transport
+failures still terminate without automatic retry.

@@ -41,8 +41,9 @@ from ctf_harness.prompts import (
     build_worker_messages,
 )
 from ctf_harness.rejected_output import RejectedOutputArtifact, check_json, save_rejected_output
+from ctf_harness.retry_policy import evaluate_retry
 from ctf_harness.runtime import RunOutcome
-from ctf_harness.scope import PolicyViolation
+from ctf_harness.scope import PolicyViolation, safe_url
 from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
 from ctf_harness.template_policy import authorize_action
 
@@ -409,6 +410,7 @@ class _Controller:
                 if (
                     state.active_task_id is not None
                     or not set(proposal.evidence_dependencies) <= evidence_ids
+                    or not set(proposal.retry_evidence) <= evidence_ids
                     or (proposal.retry_of is None) != (proposal.retry_reason is None)
                     or (proposal.retry_of is not None and proposal.retry_of not in task_ids)
                 ):
@@ -499,6 +501,36 @@ class _Controller:
         context_evidence_ids = tuple(
             dict.fromkeys((*state.context_evidence_ids, *context.evidence_ids))
         )
+        retry = evaluate_retry(
+            state,
+            task,
+            action_identity_fingerprint=action.identity_digest,
+            context_fingerprint=context.digest,
+            context_evidence_ids=context_evidence_ids,
+        )
+        if not retry.allowed:
+            reason = retry.reason or "duplicate_action"
+            spec = prepared.tool
+            method = spec.method if spec.kind == "http" else ""
+            url = safe_url(spec.url) if spec.kind == "http" else state.config.target_origin
+            state = _event(
+                state,
+                "policy_denial",
+                method=method,
+                url=url,
+                source="deduplication",
+                reason=reason,
+                template_id=task.proposal.template_id,
+                template_revision=task.proposal.template_revision,
+                prior_task_id=retry.prior_task_id,
+            )
+            state = _task_update(
+                state,
+                status=TaskStatus.REJECTED,
+                error_code=reason,
+            )
+            ended = self.end(data, state, "worker_prepare", "worker_prepare")
+            return {**ended, "signal": TerminationReason.POLICY_VIOLATION}
         if context_version != state.context_version:
             previous_version = state.context_version
             state = _commit(
@@ -523,6 +555,7 @@ class _Controller:
             tool_specification=prepared.tool,
             context_fingerprint=context.digest,
             action_fingerprint=action.digest,
+            action_identity_fingerprint=action.identity_digest,
             context_version=context_version,
             context_evidence_ids=context.evidence_ids,
         )
@@ -532,8 +565,18 @@ class _Controller:
             context_version=context_version,
             context_fingerprint=context.digest,
             action_fingerprint=action.digest,
+            action_identity_fingerprint=action.identity_digest,
             evidence_ids=list(context.evidence_ids),
         )
+        if retry.prior_task_id is not None:
+            state = _event(
+                state,
+                "retry_accepted",
+                prior_task_id=retry.prior_task_id,
+                action_identity_fingerprint=action.identity_digest,
+                changed_evidence_ids=list(retry.changed_evidence_ids),
+                context_version=context_version,
+            )
         return self.end(data, state, "worker_prepare", "tool")
 
     async def execute_tool(self, data: _GraphState) -> _GraphState:
@@ -684,6 +727,35 @@ class _Controller:
                     state,
                     "session_context_change",
                     evidence_id=evidence.metadata.evidence_id,
+                )
+        if any(item.metadata.kind == "network_event" for item in collector.evidence):
+            try:
+                changed_context = fingerprint_context(
+                    state,
+                    task,
+                    self.tool.session_context(f"session:{state.run_id}"),
+                )
+            except Exception:
+                changed_context = None
+            if changed_context is not None and changed_context.digest != state.context_fingerprint:
+                previous_version = state.context_version
+                context_version = previous_version + 1
+                context_evidence_ids = tuple(
+                    dict.fromkeys((*state.context_evidence_ids, *changed_context.evidence_ids))
+                )
+                state = _commit(
+                    state,
+                    context_version=context_version,
+                    context_fingerprint=changed_context.digest,
+                    context_evidence_ids=context_evidence_ids,
+                )
+                state = _event(
+                    state,
+                    "context_advanced",
+                    previous_version=previous_version,
+                    version=context_version,
+                    fingerprint=changed_context.digest,
+                    evidence_ids=list(changed_context.evidence_ids),
                 )
         for match in collector.matches:
             state = _event(

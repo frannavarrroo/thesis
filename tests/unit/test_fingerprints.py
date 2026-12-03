@@ -91,6 +91,26 @@ def test_equivalent_http_object_ordering_matches() -> None:
     assert action_digest(first, http_action()) == action_digest(second, http_action())
 
 
+def test_action_identity_is_independent_of_context() -> None:
+    current = task(inputs={"payload": "value"})
+    first = fingerprint_action(
+        current,
+        http_action(),
+        "http://example.invalid:8080",
+        context_digest="0" * 64,
+        context_version=1,
+    )
+    second = fingerprint_action(
+        current,
+        http_action(),
+        "http://example.invalid:8080",
+        context_digest="1" * 64,
+        context_version=2,
+    )
+    assert first.identity_digest == second.identity_digest
+    assert first.digest != second.digest
+
+
 def test_materially_different_http_actions_differ() -> None:
     baseline = action_digest(task(inputs={"payload": "a"}), http_action())
     assert action_digest(task(inputs={"payload": "b"}), http_action()) != baseline

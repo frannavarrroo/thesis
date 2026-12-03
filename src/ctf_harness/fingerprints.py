@@ -27,6 +27,7 @@ class ContextFingerprint:
 @dataclass(frozen=True)
 class ActionFingerprint:
     digest: str
+    identity_digest: str
     canonical: dict[str, object]
 
 
@@ -67,7 +68,15 @@ def _context_evidence(state: RunState, task: TaskRecord) -> tuple[str, ...]:
         if event.kind == "session_context_change"
         and isinstance(event.details.get("evidence_id"), str)
     }
-    return tuple(sorted({*task.proposal.evidence_dependencies, *changed}))
+    return tuple(
+        sorted(
+            {
+                *task.proposal.evidence_dependencies,
+                *task.proposal.retry_evidence,
+                *changed,
+            }
+        )
+    )
 
 
 def fingerprint_context(
@@ -216,4 +225,12 @@ def fingerprint_action(
         context_digest=context_digest,
         context_version=context_version,
     )
-    return ActionFingerprint(digest=_digest(canonical), canonical=canonical)
+    identity = {
+        "format": "st08-action-identity-v1",
+        "action": canonical["action"],
+    }
+    return ActionFingerprint(
+        digest=_digest(canonical),
+        identity_digest=_digest(identity),
+        canonical=canonical,
+    )

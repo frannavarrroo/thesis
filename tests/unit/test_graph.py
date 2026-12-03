@@ -68,9 +68,17 @@ def exhausted() -> ModelResponse:
     return response('{"kind":"task_exhausted","reason":"script complete"}')
 
 
-def preparation(index: int, worker: Worker = Worker.HTTP) -> ModelResponse:
+def preparation(
+    index: int, worker: Worker = Worker.HTTP, *, action_index: int | None = None
+) -> ModelResponse:
+    action_index = index if action_index is None else action_index
     tool: dict[str, JsonValue] = (
-        {"kind": "http", "method": "GET", "url": "http://example.invalid:8080", "headers": {}}
+        {
+            "kind": "http",
+            "method": "GET",
+            "url": f"http://example.invalid:8080/?task={action_index}",
+            "headers": {},
+        }
         if worker == Worker.HTTP
         else {"kind": "browser", "steps": [{"operation": "capture_text"}]}
     )
@@ -349,6 +357,24 @@ def test_tool_error_result_retained(deployment_file: Path) -> None:
     assert_terminal(state, TerminationReason.FATAL_ERROR)
     assert state.tasks[0].tool_result == failure
     assert len(http.calls) == 1
+
+
+def test_duplicate_action_is_policy_denied_without_tool_dispatch(
+    deployment_file: Path,
+) -> None:
+    duplicate = proposal()
+    executor, planner, http, _, tool = executor_for(
+        [response(duplicate.model_dump_json()), response(duplicate.model_dump_json())],
+        [preparation(1), interpretation(1), preparation(2, action_index=1)],
+        tools=[result(1)],
+    )
+    outcome = asyncio.run(executor.execute(fresh(deployment_file)))
+    assert outcome.termination_reason == TerminationReason.POLICY_VIOLATION
+    assert len(tool.calls) == 1
+    assert len(http.calls) == 3
+    assert outcome.tasks[1].status == TaskStatus.REJECTED
+    assert outcome.policy_denials[0].details["reason"] == "duplicate_action"
+    assert len(planner.calls) == 2
 
 
 def test_context_overflow_prevents_second_planner_model_call(deployment_file: Path) -> None:
@@ -793,6 +819,7 @@ def test_illegal_controller_transition(deployment_file: Path, case: str) -> None
             tool_specification=json.loads(preparation(1).content)["tool"],
             context_fingerprint="0" * 64,
             action_fingerprint="0" * 64,
+            action_identity_fingerprint="0" * 64,
             context_version=1,
         )
     after = RunState.model_validate(data)
@@ -811,6 +838,7 @@ def test_canonical_fingerprints_commit_once_at_preparation(deployment_file: Path
         tool_specification=json.loads(preparation(1).content)["tool"],
         context_fingerprint="1" * 64,
         action_fingerprint="2" * 64,
+        action_identity_fingerprint="4" * 64,
         context_version=1,
     )
     prepared = RunState.model_validate(data)

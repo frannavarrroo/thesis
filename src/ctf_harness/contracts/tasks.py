@@ -1,6 +1,6 @@
 """Task ledger records and restricted model proposals."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import Field, JsonValue, model_validator
 
@@ -18,6 +18,17 @@ class TaskProposal(Record):
     evidence_dependencies: tuple[Identifier, ...]
     retry_of: Identifier | None = None
     retry_reason: Identifier | None = None
+    retry_evidence: tuple[Identifier, ...] = ()
+
+    @model_validator(mode="after")
+    def coherent_retry(self) -> Self:
+        if (self.retry_of is None) != (self.retry_reason is None):
+            raise ValueError("retry target and reason must appear together")
+        if self.retry_of is None and self.retry_evidence:
+            raise ValueError("non-retry task cannot cite retry evidence")
+        if self.retry_of is not None and not self.retry_evidence:
+            raise ValueError("retry requires changed evidence")
+        return self
 
 
 class PlanTask(Record):
@@ -86,6 +97,7 @@ class TaskRecord(Record):
     proposal: TaskProposal
     context_fingerprint: Sha256 | None = None
     action_fingerprint: Sha256 | None = None
+    action_identity_fingerprint: Sha256 | None = None
     context_version: Counter = 0
     context_evidence_ids: tuple[Identifier, ...] = ()
     status: TaskStatus = TaskStatus.PLANNED
@@ -96,8 +108,12 @@ class TaskRecord(Record):
     interruption_reason: Identifier | None = None
 
     @model_validator(mode="after")
-    def fingerprints_match_lifecycle(self) -> "TaskRecord":
-        canonical = self.context_fingerprint is not None and self.action_fingerprint is not None
+    def fingerprints_match_lifecycle(self) -> Self:
+        canonical = (
+            self.context_fingerprint is not None
+            and self.action_fingerprint is not None
+            and self.action_identity_fingerprint is not None
+        )
         if (
             self.status
             in {

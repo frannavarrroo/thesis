@@ -96,6 +96,11 @@ def task(
             if status in {TaskStatus.PREPARED, TaskStatus.EXECUTING, TaskStatus.COMPLETED}
             else None
         ),
+        action_identity_fingerprint=(
+            "2" * 64
+            if status in {TaskStatus.PREPARED, TaskStatus.EXECUTING, TaskStatus.COMPLETED}
+            else None
+        ),
         status=status,
         tool_specification=tool_specification,
         tool_result=tool_result,

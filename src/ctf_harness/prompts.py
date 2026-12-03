@@ -35,7 +35,7 @@ from ctf_harness.contracts.tasks import (
     WorkerResult,
 )
 
-PROMPT_REVISION = "prompts-st08-v1"
+PROMPT_REVISION = "prompts-st09-v1"
 PLANNER_PROMPT_REVISION = PROMPT_REVISION
 PLANNER_HISTORY_LIMIT = 6
 type WorkerStage = Literal["worker_prepare", "worker_interpret"]
@@ -133,6 +133,7 @@ class PriorActionMemory(Record):
     item_id: Identifier
     creation_iteration: Counter
     action_fingerprint: Sha256 | None
+    action_identity_fingerprint: Sha256 | None
     context_version: Counter
     context_evidence_ids: tuple[Identifier, ...]
     template_id: Identifier
@@ -209,7 +210,7 @@ class PlannerUntrustedData(Record):
 
 class PlannerProjection(Record):
     schema_version: Literal["2"] = "2"
-    prompt_revision: Literal["prompts-st08-v1"] = "prompts-st08-v1"
+    prompt_revision: Literal["prompts-st09-v1"] = "prompts-st09-v1"
     budget: PromptBudget
     trusted_context: PlannerTrustedContext
     untrusted_data: PlannerUntrustedData
@@ -291,7 +292,7 @@ type WorkerUntrustedData = Annotated[
 
 class WorkerProjection(Record):
     schema_version: Literal["1"] = "1"
-    prompt_revision: Literal["prompts-st08-v1"] = "prompts-st08-v1"
+    prompt_revision: Literal["prompts-st09-v1"] = "prompts-st09-v1"
     budget: PromptBudget
     trusted_context: WorkerTrustedContext
     untrusted_data: WorkerUntrustedData
@@ -303,6 +304,7 @@ def _prior_action(task: TaskRecord) -> PriorActionMemory:
         item_id=task.task_id,
         creation_iteration=task.creation_iteration,
         action_fingerprint=task.action_fingerprint,
+        action_identity_fingerprint=task.action_identity_fingerprint,
         context_version=task.context_version,
         context_evidence_ids=task.context_evidence_ids,
         template_id=task.proposal.template_id,

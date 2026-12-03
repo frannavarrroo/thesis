@@ -130,6 +130,7 @@ class RunState(Record):
             proposal, result, assessment = task.proposal, task.tool_result, task.assessment
             if (
                 not set(proposal.evidence_dependencies) <= evidence.keys()
+                or not set(proposal.retry_evidence) <= evidence.keys()
                 or not set(task.context_evidence_ids) <= evidence.keys()
                 or task.context_version > self.context_version
                 or (proposal.retry_of is None) != (proposal.retry_reason is None)
@@ -261,6 +262,7 @@ def validate_transition(before: RunState, after: RunState) -> None:
                 "interruption_reason",
                 "context_fingerprint",
                 "action_fingerprint",
+                "action_identity_fingerprint",
                 "context_version",
                 "context_evidence_ids",
             }
@@ -274,6 +276,7 @@ def validate_transition(before: RunState, after: RunState) -> None:
                 "interruption_reason",
                 "context_fingerprint",
                 "action_fingerprint",
+                "action_identity_fingerprint",
                 "context_version",
                 "context_evidence_ids",
             }
@@ -295,15 +298,21 @@ def validate_transition(before: RunState, after: RunState) -> None:
             and (old.status != TaskStatus.PLANNED or new.status != TaskStatus.PREPARED)
         ):
             raise ValueError("tool specification requires preparation transition")
-        if (old.context_fingerprint is not None or old.action_fingerprint is not None) and (
+        if (
+            old.context_fingerprint is not None
+            or old.action_fingerprint is not None
+            or old.action_identity_fingerprint is not None
+        ) and (
             old.context_fingerprint != new.context_fingerprint
             or old.action_fingerprint != new.action_fingerprint
+            or old.action_identity_fingerprint != new.action_identity_fingerprint
         ):
             raise ValueError("canonical fingerprints are immutable")
         if old.status == TaskStatus.PLANNED and new.status == TaskStatus.PREPARED:
             if (
                 new.context_fingerprint is None
                 or new.action_fingerprint is None
+                or new.action_identity_fingerprint is None
                 or new.context_version < old.context_version
             ):
                 raise ValueError("preparation requires canonical fingerprints")

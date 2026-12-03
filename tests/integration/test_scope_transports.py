@@ -131,14 +131,18 @@ async def server(tls: ssl.SSLContext | None = None) -> AsyncIterator[Server]:
             await asyncio.gather(*fixture.active)
 
 
-def run_state(deployment_file: Path, origin: str) -> RunState:
+def run_state(deployment_file: Path, origin: str, max_iterations: int = 20) -> RunState:
     lab_path = deployment_file.parent.parent / "manifests/labs/example.json"
     lab = json.loads(lab_path.read_text())
     lab["target_origin"] = origin
     lab_path.write_text(json.dumps(lab))
     return initial_state(
         "sc01",
-        RunInputs(target_url=origin, max_iterations=20, flag_regex="FLAG"),
+        RunInputs(
+            target_url=origin,
+            max_iterations=max_iterations,
+            flag_regex="FLAG",
+        ),
         inspect_configuration(deployment_file),
     )
 
@@ -363,7 +367,11 @@ def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
                 for template in templates
             ]
             manifest_path.write_text(json.dumps(manifest))
-            state = run_state(deployment_file, allowed.origin)
+            state = run_state(
+                deployment_file,
+                allowed.origin,
+                max_iterations=24,
+            )
 
             def response(value: object) -> ModelResponse:
                 return ModelResponse(content=json.dumps(value), model_id="stub", usage={})
@@ -397,10 +405,15 @@ def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
                 },
             }
             schedule = [
-                ("BrowserWorker", "browser-login"),
-                ("HTTPWorker", "http-private"),
-                ("HTTPWorker", "http-login"),
-                ("BrowserWorker", "browser-private"),
+                ("BrowserWorker", "browser-login", None),
+                ("HTTPWorker", "http-private", None),
+                ("HTTPWorker", "http-login", None),
+                ("BrowserWorker", "browser-private", None),
+                (
+                    "BrowserWorker",
+                    "browser-login",
+                    "invocation-3-request-1-session-context-1",
+                ),
             ]
             planner = ScriptedModel(
                 [
@@ -417,17 +430,26 @@ def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
                                 "template_revision": "1",
                                 "inputs": {},
                                 "evidence_dependencies": [],
+                                **(
+                                    {
+                                        "retry_of": "task-1",
+                                        "retry_reason": "session cookie changed",
+                                        "retry_evidence": [retry_evidence],
+                                    }
+                                    if retry_evidence is not None
+                                    else {}
+                                ),
                             },
                         }
                     )
-                    for index, (worker, template_id) in enumerate(schedule, start=1)
+                    for index, (worker, template_id, retry_evidence) in enumerate(schedule, start=1)
                 ]
                 + [response({"kind": "task_exhausted", "reason": "done"})]
             )
 
             def worker_script(worker: str) -> ScriptedModel:
                 responses: list[ModelResponse] = []
-                for index, (assigned, template_id) in enumerate(schedule, start=1):
+                for index, (assigned, template_id, _) in enumerate(schedule, start=1):
                     if assigned != worker:
                         continue
                     responses.extend(
@@ -466,8 +488,15 @@ def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
                 task.action_fingerprint is not None and task.context_fingerprint is not None
                 for task in finished.tasks
             )
-            assert [task.context_version for task in finished.tasks] == [1, 2, 2, 2]
+            assert [task.context_version for task in finished.tasks] == [1, 2, 2, 2, 2]
             assert finished.context_version == 2
+            assert (
+                finished.tasks[-1].action_identity_fingerprint
+                == finished.tasks[0].action_identity_fingerprint
+            )
+            assert finished.tasks[-1].action_fingerprint != finished.tasks[0].action_fingerprint
+            assert finished.tasks[-1].proposal.retry_of == "task-1"
+            assert any(event.kind == "retry_accepted" for event in finished.execution_events)
             change_events = [
                 event
                 for event in finished.execution_events

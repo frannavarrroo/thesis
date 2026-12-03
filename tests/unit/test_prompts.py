@@ -256,6 +256,7 @@ def prior_task_state(deployment_file: Path, *, explanation: str = "ASSESSMENT_MA
         ),
         context_fingerprint="0" * 64,
         action_fingerprint="1" * 64,
+        action_identity_fingerprint="2" * 64,
         status=TaskStatus.COMPLETED,
         tool_specification=HTTPRequest(
             kind="http",

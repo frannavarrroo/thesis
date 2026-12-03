@@ -153,8 +153,10 @@ identifier, and remaining limits; only interpretation receives the recorded tool
 result. Worker observations use the same token bound.
 Prepared tasks commit canonical action fingerprints over template identity, normalized
 targets, exact ordered inputs/payloads, and a versioned material context that includes
-runtime session state and evidence-linked prerequisites. The report event and minimal
-outcome do not implement RP-01/RP-02 report files or evidence artifacts.
+runtime session state and evidence-linked prerequisites. Run-local deduplication
+blocks undisclosed duplicates and permits at most one retry when newly cited evidence
+proves the material context changed. The report event and minimal outcome do not
+implement RP-01/RP-02 report files or evidence artifacts.
 
 ## Tool capture and interrupted runs (AR-06)
 
