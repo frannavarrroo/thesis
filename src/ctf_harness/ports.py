@@ -17,6 +17,7 @@ from ctf_harness.contracts.evidence import (
     RequestAttempt,
     RequestRecord,
 )
+from ctf_harness.contracts.session import SessionContextSnapshot
 from ctf_harness.contracts.tasks import ToolResult, ToolSpecification
 
 T = TypeVar("T")
@@ -49,6 +50,8 @@ class ToolExecution(Record):
 
 
 class ToolPort(Protocol):
+    def session_context(self, session_context_id: Identifier) -> SessionContextSnapshot: ...
+
     async def execute(
         self, execution: ToolExecution, *, capture: "ToolCapturePort"
     ) -> ToolResult: ...

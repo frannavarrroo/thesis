@@ -3,8 +3,10 @@
 from collections import deque
 from collections.abc import Iterable
 
+from ctf_harness.contracts.session import SessionContextSnapshot
 from ctf_harness.contracts.tasks import ToolResult
 from ctf_harness.ports import ToolCapturePort, ToolExecution
+from ctf_harness.sessions import empty_session_context
 
 
 class ScriptedTool:
@@ -25,6 +27,9 @@ class ScriptedTool:
 
     def abort(self) -> None:
         pass
+
+    def session_context(self, session_context_id: str) -> SessionContextSnapshot:
+        return empty_session_context(session_context_id)
 
     async def close(self) -> None:
         self.close_calls += 1

@@ -18,6 +18,7 @@ import pytest
 
 from ctf_harness.capture import CaptureCollector
 from ctf_harness.config import inspect_configuration
+from ctf_harness.contracts.evidence import EvidenceReference
 from ctf_harness.contracts.labs import ActionTemplate
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
 from ctf_harness.contracts.tasks import BrowserAction, BrowserStep, HTTPRequest
@@ -447,12 +448,13 @@ def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
             http_worker = worker_script("HTTPWorker")
             browser_worker = worker_script("BrowserWorker")
             tool = ScopedTool(ScopedHTTPTransport(allowed.origin))
+            store = InMemoryEvidenceStore()
             graph = GraphRunExecutor(
                 planner=planner,
                 http_worker=http_worker,
                 browser_worker=browser_worker,
                 tool=tool,
-                evidence_store=InMemoryEvidenceStore(),
+                evidence_store=store,
                 flag_matcher=ScriptedFlagMatcher(),
                 execution_mode="live",
             )
@@ -460,6 +462,26 @@ def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
             assert finished.termination_reason is not None
             assert finished.termination_reason.value == "task_exhausted"
             assert all(task.status.value == "completed" for task in finished.tasks)
+            assert all(
+                task.action_fingerprint is not None and task.context_fingerprint is not None
+                for task in finished.tasks
+            )
+            assert [task.context_version for task in finished.tasks] == [1, 2, 2, 2]
+            assert finished.context_version == 2
+            change_events = [
+                event
+                for event in finished.execution_events
+                if event.kind == "session_context_change"
+            ]
+            assert change_events
+            change_evidence = next(
+                item for item in finished.evidence_index if item.kind == "network_event"
+            )
+            change_content = store.read(
+                EvidenceReference(evidence_id=change_evidence.evidence_id)
+            ).decode("utf-8")
+            assert "SESSION_SECRET" not in change_content
+            assert change_evidence.evidence_id in finished.context_evidence_ids
             private_headers = [
                 headers
                 for (_, path, _), headers in zip(

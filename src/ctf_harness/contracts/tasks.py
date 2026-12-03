@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, model_validator
 
 from ctf_harness.contracts.base import Counter, Identifier, Record, Sha256
 from ctf_harness.contracts.enums import Assessment, Phase, TaskStatus, VulnerabilityClass, Worker
@@ -84,11 +84,30 @@ class TaskRecord(Record):
     phase: Phase
     objective: Identifier
     proposal: TaskProposal
-    context_fingerprint: Sha256
-    action_fingerprint: Sha256
+    context_fingerprint: Sha256 | None = None
+    action_fingerprint: Sha256 | None = None
+    context_version: Counter = 0
+    context_evidence_ids: tuple[Identifier, ...] = ()
     status: TaskStatus = TaskStatus.PLANNED
     tool_specification: ToolSpecification | None = None
     tool_result: ToolResult | None = None
     assessment: WorkerResult | None = None
     error_code: Identifier | None = None
     interruption_reason: Identifier | None = None
+
+    @model_validator(mode="after")
+    def fingerprints_match_lifecycle(self) -> "TaskRecord":
+        canonical = self.context_fingerprint is not None and self.action_fingerprint is not None
+        if (
+            self.status
+            in {
+                TaskStatus.PREPARED,
+                TaskStatus.EXECUTING,
+                TaskStatus.COMPLETED,
+            }
+            and not canonical
+        ):
+            raise ValueError("prepared tasks require canonical fingerprints")
+        if self.status == TaskStatus.PLANNED and canonical:
+            raise ValueError("planned tasks cannot have canonical fingerprints")
+        return self

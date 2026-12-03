@@ -151,9 +151,10 @@ prepare and interpret calls use separate fresh two-message contexts containing t
 active task, template permission, dependency-linked observations, run-scoped session
 identifier, and remaining limits; only interpretation receives the recorded tool
 result. Worker observations use the same token bound.
-Task fingerprint hashes are provisional proposal/context identifiers, not ST-08
-canonical action fingerprints. The report event and minimal outcome do not implement
-RP-01/RP-02 report files or evidence artifacts.
+Prepared tasks commit canonical action fingerprints over template identity, normalized
+targets, exact ordered inputs/payloads, and a versioned material context that includes
+runtime session state and evidence-linked prerequisites. The report event and minimal
+outcome do not implement RP-01/RP-02 report files or evidence artifacts.
 
 ## Tool capture and interrupted runs (AR-06)
 

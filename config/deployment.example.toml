@@ -28,7 +28,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "prompts-st07-v1"
+prompt_revision = "prompts-st08-v1"
 tool_schema_revision = "1"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

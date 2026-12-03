@@ -13,6 +13,7 @@ from ctf_harness.contracts.evidence import EvidenceMetadata, RequestAttempt
 from ctf_harness.contracts.tasks import BrowserAction, ToolResult
 from ctf_harness.ports import EvidenceWrite, ToolCapturePort, ToolExecution
 from ctf_harness.scope import PolicyViolation, scoped_url
+from ctf_harness.sessions import session_change_evidence
 from ctf_harness.transports.http import ScopedHTTPTransport
 from ctf_harness.transports.isolation import browser_command
 
@@ -278,7 +279,20 @@ class ScopedBrowserTransport:
                             )
                         )
                     elif message["kind"] == "cookies":
+                        before_version = self.http.cookies.snapshot().version
                         self.http.cookies.replace_from_browser(message["cookies"])
+                        after_version = self.http.cookies.snapshot().version
+                        if after_version != before_version:
+                            capture.append_evidence(
+                                session_change_evidence(
+                                    execution,
+                                    self.http.cookies,
+                                    (
+                                        f"{execution.invocation_id}-browser-session-context-"
+                                        f"{after_version}"
+                                    ),
+                                )
+                            )
                     elif message["kind"] == "done":
                         completed = True
                         break

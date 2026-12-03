@@ -86,8 +86,16 @@ def task(
             inputs=inputs or {},
             evidence_dependencies=dependencies,
         ),
-        context_fingerprint="0" * 64,
-        action_fingerprint="1" * 64,
+        context_fingerprint=(
+            "0" * 64
+            if status in {TaskStatus.PREPARED, TaskStatus.EXECUTING, TaskStatus.COMPLETED}
+            else None
+        ),
+        action_fingerprint=(
+            "1" * 64
+            if status in {TaskStatus.PREPARED, TaskStatus.EXECUTING, TaskStatus.COMPLETED}
+            else None
+        ),
         status=status,
         tool_specification=tool_specification,
         tool_result=tool_result,

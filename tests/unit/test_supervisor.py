@@ -15,6 +15,7 @@ from ctf_harness.config import inspect_configuration
 from ctf_harness.contracts.enums import TaskStatus, TerminationReason
 from ctf_harness.contracts.evidence import EvidenceMetadata, FlagMatch, RequestRecord
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
+from ctf_harness.contracts.session import SessionContextSnapshot
 from ctf_harness.contracts.tasks import ToolResult
 from ctf_harness.graph import GraphRunExecutor, _Controller, _GraphState
 from ctf_harness.ports import (
@@ -25,6 +26,7 @@ from ctf_harness.ports import (
     ToolCapturePort,
     ToolExecution,
 )
+from ctf_harness.sessions import empty_session_context
 from ctf_harness.supervisor import SupervisionError
 from ctf_harness.testing.capture import InMemoryEvidenceStore, ScriptedFlagMatcher
 from ctf_harness.testing.scripted_model import ScriptedModel
@@ -80,6 +82,9 @@ class InstrumentedTool:
         self.release.set()
         if self.bad_abort:
             raise RuntimeError("PRIVATE")
+
+    def session_context(self, session_context_id: str) -> SessionContextSnapshot:
+        return empty_session_context(session_context_id)
 
     async def close(self) -> None:
         self.close_calls += 1

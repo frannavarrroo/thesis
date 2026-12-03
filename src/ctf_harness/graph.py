@@ -1,11 +1,5 @@
-"""Sequential AR-01 graph for injected offline adapters.
+"""Sequential AR-01 graph for injected offline adapters with canonical ST-08 actions."""
 
-Fingerprint hashes are provisional identifiers, not ST-08 action canonicalization.
-Planner and worker prompts use bounded, trust-separated projections.
-"""
-
-import hashlib
-import json
 from datetime import UTC, datetime
 from typing import Literal, TypedDict
 
@@ -28,6 +22,7 @@ from ctf_harness.contracts.tasks import (
     WorkerPreparation,
     WorkerResult,
 )
+from ctf_harness.fingerprints import fingerprint_action, fingerprint_context
 from ctf_harness.grounding import observations_for
 from ctf_harness.ports import (
     EvidenceStore,
@@ -101,10 +96,6 @@ def _task_update(
         **snapshot_updates,
         tasks=tuple(replacement if item.task_id == task.task_id else item for item in state.tasks),
     )
-
-
-def _hash(value: JsonValue) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 class GraphRunExecutor:
@@ -433,8 +424,6 @@ class _Controller:
             phase=decision.phase,
             objective=decision.objective,
             proposal=decision.task,
-            context_fingerprint=_hash(state.config.model_dump(mode="json")),
-            action_fingerprint=_hash(decision.task.model_dump(mode="json")),
         )
         state = _event(
             state,
@@ -486,7 +475,65 @@ class _Controller:
                 raise ValueError("mismatched preparation")
         except (ValidationError, ValueError):
             return self.reject_model_output(data, state, "worker_prepare", invocation, output)
-        state = _task_update(state, status=TaskStatus.PREPARED, tool_specification=prepared.tool)
+        try:
+            snapshot = self.tool.session_context(f"session:{state.run_id}")
+            context = fingerprint_context(state, task, snapshot)
+            context_version = state.context_version + int(
+                context.digest != state.context_fingerprint
+            )
+            action = fingerprint_action(
+                task,
+                prepared.tool,
+                state.config.target_origin,
+                context_digest=context.digest,
+                context_version=context_version,
+            )
+        except Exception:
+            return self.failure(
+                data,
+                state,
+                "worker_prepare",
+                invalid=False,
+                failure_code="fingerprint_failed",
+            )
+        context_evidence_ids = tuple(
+            dict.fromkeys((*state.context_evidence_ids, *context.evidence_ids))
+        )
+        if context_version != state.context_version:
+            previous_version = state.context_version
+            state = _commit(
+                state,
+                context_version=context_version,
+                context_fingerprint=context.digest,
+                context_evidence_ids=context_evidence_ids,
+            )
+            state = _event(
+                state,
+                "context_advanced",
+                previous_version=previous_version,
+                version=context_version,
+                fingerprint=context.digest,
+                evidence_ids=list(context.evidence_ids),
+            )
+        elif context_evidence_ids != state.context_evidence_ids:
+            state = _commit(state, context_evidence_ids=context_evidence_ids)
+        state = _task_update(
+            state,
+            status=TaskStatus.PREPARED,
+            tool_specification=prepared.tool,
+            context_fingerprint=context.digest,
+            action_fingerprint=action.digest,
+            context_version=context_version,
+            context_evidence_ids=context.evidence_ids,
+        )
+        state = _event(
+            state,
+            "action_fingerprinted",
+            context_version=context_version,
+            context_fingerprint=context.digest,
+            action_fingerprint=action.digest,
+            evidence_ids=list(context.evidence_ids),
+        )
         return self.end(data, state, "worker_prepare", "tool")
 
     async def execute_tool(self, data: _GraphState) -> _GraphState:
@@ -497,6 +544,28 @@ class _Controller:
         state = _task_update(state, status=TaskStatus.EXECUTING)
         task = _active(state)
         assert task.tool_specification is not None
+        try:
+            current_context = fingerprint_context(
+                state,
+                task,
+                self.tool.session_context(f"session:{state.run_id}"),
+            )
+        except Exception:
+            return self.failure(
+                data,
+                state,
+                "tool",
+                invalid=False,
+                failure_code="context_unavailable",
+            )
+        if current_context.digest != task.context_fingerprint:
+            return self.failure(
+                data,
+                state,
+                "tool",
+                invalid=False,
+                failure_code="context_changed_before_dispatch",
+            )
         execution = ToolExecution(
             task_id=task.task_id,
             invocation_id=invocation,
@@ -610,6 +679,12 @@ class _Controller:
             state = _event(state, "request_started", request_id=request.request_id)
         for evidence in collector.evidence:
             state = _event(state, "evidence_committed", evidence_id=evidence.metadata.evidence_id)
+            if evidence.metadata.kind == "network_event":
+                state = _event(
+                    state,
+                    "session_context_change",
+                    evidence_id=evidence.metadata.evidence_id,
+                )
         for match in collector.matches:
             state = _event(
                 state, "flag_match", evidence_id=match.evidence_id, start=match.start, end=match.end

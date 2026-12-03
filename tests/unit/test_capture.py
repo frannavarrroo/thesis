@@ -21,6 +21,7 @@ from ctf_harness.contracts.evidence import (
 )
 from ctf_harness.contracts.labs import ValidationObservable, ValidationProcedure
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
+from ctf_harness.contracts.session import SessionContextSnapshot
 from ctf_harness.contracts.tasks import ToolResult
 from ctf_harness.graph import GraphRunExecutor, _Controller, _GraphState
 from ctf_harness.grounding import matches_registered_observable, observations_for
@@ -36,6 +37,7 @@ from ctf_harness.ports import (
     ToolTimeoutError,
 )
 from ctf_harness.runtime import RunOutcome
+from ctf_harness.sessions import empty_session_context
 from ctf_harness.testing.capture import InMemoryEvidenceStore, ScriptedFlagMatcher
 from ctf_harness.testing.scripted_model import ScriptedModel
 
@@ -115,6 +117,9 @@ class CapturingTool:
 
     def abort(self) -> None:
         pass
+
+    def session_context(self, session_context_id: str) -> SessionContextSnapshot:
+        return empty_session_context(session_context_id)
 
     async def close(self) -> None:
         self.close_calls += 1

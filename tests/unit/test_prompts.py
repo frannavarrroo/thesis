@@ -438,8 +438,6 @@ def test_active_task_is_projected_only_as_untrusted_data(deployment_file: Path) 
             inputs={"payload": "ACTIVE_INPUT_MARKER"},
             evidence_dependencies=(),
         ),
-        context_fingerprint="3" * 64,
-        action_fingerprint="4" * 64,
     )
     active = RunState.model_validate(
         state.model_dump()
@@ -485,8 +483,6 @@ def test_unfit_mandatory_projection_raises(deployment_file: Path) -> None:
             inputs={},
             evidence_dependencies=(),
         ),
-        context_fingerprint="3" * 64,
-        action_fingerprint="4" * 64,
     )
     active = RunState.model_validate(
         state.model_dump()

@@ -1,14 +1,20 @@
-"""Run-scoped runtime cookies shared by HTTP and browser transports."""
+"""Run-scoped runtime cookies and opaque session-context snapshots."""
 
+import hashlib
+import json
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http.cookies import SimpleCookie
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from ctf_harness.contracts.base import Identifier
+from ctf_harness.contracts.evidence import EvidenceMetadata
 from ctf_harness.contracts.labs import normalize_origin
+from ctf_harness.contracts.session import SessionContextSnapshot
+from ctf_harness.ports import EvidenceWrite, ToolExecution
 
 SameSite = Literal["Strict", "Lax", "None"]
 
@@ -50,6 +56,16 @@ def _explicit_names(header: str | None) -> set[str]:
     return names
 
 
+def _digest_json(value: object) -> str:
+    canonical = json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
 class RunCookieJar:
     """Host-only cookie storage outside serialized state; values never reach prompts."""
 
@@ -58,6 +74,7 @@ class RunCookieJar:
         self.origin = normalize_origin(target_origin)
         self.host = urlsplit(self.origin).hostname or ""
         self._cookies: dict[tuple[str, str, str], SessionCookie] = {}
+        self._version = 0
         self._closed = False
 
     def _ensure_open(self) -> None:
@@ -96,10 +113,42 @@ class RunCookieJar:
         ]
         return "; ".join(part for part in ((explicit or "").strip(), *runtime) if part)
 
+    def _material_digest(self) -> str:
+        values = [
+            {
+                "name": cookie.name,
+                "value": cookie.value,
+                "domain": cookie.domain,
+                "path": cookie.path,
+                "secure": cookie.secure,
+                "http_only": cookie.http_only,
+                "expires": cookie.expires,
+                "same_site": cookie.same_site,
+            }
+            for cookie in sorted(
+                self._cookies.values(),
+                key=lambda item: (item.domain, item.path, item.name),
+            )
+        ]
+        return _digest_json(values)
+
+    def snapshot(self) -> SessionContextSnapshot:
+        self._ensure_open()
+        return SessionContextSnapshot(
+            session_context_id=self.session_context_id,
+            version=self._version,
+            digest=self._material_digest(),
+        )
+
+    def cookie_names(self) -> tuple[str, ...]:
+        self._ensure_open()
+        return tuple(sorted({cookie.name for cookie in self._cookies.values()}))
+
     def update_from_set_cookie(
         self, url: str, headers: tuple[str, ...], *, now: float | None = None
     ) -> None:
         self._ensure_open()
+        before = self._material_digest()
         timestamp = time.time() if now is None else now
         host = urlsplit(url).hostname
         if host != self.host:
@@ -144,6 +193,8 @@ class RunCookieJar:
                     same_site=_same_site(morsel["samesite"]),
                 )
                 self._cookies[self._key(cookie)] = cookie
+        if self._material_digest() != before:
+            self._version += 1
 
     def browser_cookies(self, *, now: float | None = None) -> list[dict[str, Any]]:
         self._ensure_open()
@@ -174,6 +225,7 @@ class RunCookieJar:
         self, cookies: list[dict[str, Any]], *, now: float | None = None
     ) -> None:
         self._ensure_open()
+        before = self._material_digest()
         timestamp = time.time() if now is None else now
         replacement: dict[tuple[str, str, str], SessionCookie] = {}
         for item in cookies:
@@ -217,7 +269,53 @@ class RunCookieJar:
             )
             replacement[self._key(cookie)] = cookie
         self._cookies = replacement
+        if self._material_digest() != before:
+            self._version += 1
 
     def clear(self) -> None:
         self._cookies.clear()
         self._closed = True
+
+
+def empty_session_context(session_context_id: Identifier) -> SessionContextSnapshot:
+    return SessionContextSnapshot(
+        session_context_id=session_context_id,
+        version=0,
+        digest=_digest_json([]),
+    )
+
+
+def session_change_evidence(
+    execution: ToolExecution,
+    jar: RunCookieJar,
+    evidence_id: Identifier,
+) -> EvidenceWrite:
+    snapshot = jar.snapshot()
+    content = json.dumps(
+        {
+            "session_context_id": snapshot.session_context_id,
+            "version": snapshot.version,
+            "digest": snapshot.digest,
+            "cookie_names": jar.cookie_names(),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("ascii")
+    digest = hashlib.sha256(content).hexdigest()
+    return EvidenceWrite(
+        content=content,
+        metadata=EvidenceMetadata(
+            evidence_id=evidence_id,
+            captured_at=datetime.now(UTC),
+            task_id=execution.task_id,
+            invocation_id=execution.invocation_id,
+            content_hash=digest,
+            artifact_location=f"sha256:{digest}",
+            kind="network_event",
+            media_type="application/json",
+            encoding="utf-8",
+            stored_bytes=len(content),
+            truncated=False,
+        ),
+    )

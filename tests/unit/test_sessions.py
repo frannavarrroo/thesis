@@ -101,3 +101,22 @@ def test_http_transport_rejects_session_context_changes() -> None:
     transport.abort()
     with pytest.raises(RuntimeError, match="session_closed"):
         cookies.cookie_header("http://example.invalid/")
+
+
+def test_session_version_changes_only_for_material_cookie_updates() -> None:
+    jar = RunCookieJar("session:test", "http://example.invalid")
+    initial = jar.snapshot()
+    assert initial.version == 0
+    jar.update_from_set_cookie(
+        "http://example.invalid/login",
+        ("session=SECRET; Path=/",),
+    )
+    changed = jar.snapshot()
+    assert changed.version == 1 and changed.digest != initial.digest
+    assert jar.cookie_header("http://example.invalid/") == "session=SECRET"
+    assert jar.snapshot() == changed
+    jar.update_from_set_cookie(
+        "http://example.invalid/login",
+        ("session=SECRET; Path=/",),
+    )
+    assert jar.snapshot() == changed

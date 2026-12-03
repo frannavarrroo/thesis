@@ -34,7 +34,7 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 | --- | --- |
 | Controller extensions | Complete live policy signals; snapshot validation and offline async supervision exist. |
 | Planner/workers | LangChain-backed typed proposals and prepare/interpret stages. |
-| Policy extensions | Canonical fingerprints and retries. |
+| Policy extensions | Fingerprint-based retry/deduplication policy. |
 | Transport/runtime extensions | Provider isolation, shared sessions and full policy; scoped HTTP/Playwright transport exists. |
 | Evidence | Persistent artifacts and live capture; injected in-memory capture commits exist. |
 | Validation | Evaluate registered observables against captured evidence. |
@@ -104,10 +104,9 @@ cleanup exception propagates as a sanitized failure, without claiming completion
 outcomes default to mock (explicit scoped-transport injection may select live), and ambient tracing/callbacks are disabled. Live transports may be explicitly injected for authorized fixtures. The live graph enforces action templates. Full capability
 isolation remains pending.
 
-Task context hashes cover immutable run configuration and action hashes cover
-planner proposals. They fill required fields provisionally, with no claim of ST-08
-canonicalization or ST-09 deduplication. Full report files and rejected-output artifacts
-remain deferred.
+Prepared tasks commit canonical ST-08 context and action fingerprints. Planned tasks
+carry no canonical fingerprints. ST-09 deduplication remains deferred. Full report
+files and persistent rejected-output artifacts remain deferred.
 
 ## Capture commits (AR-06)
 
@@ -460,3 +459,19 @@ treated as task data, not as the runtime session secret.
 Close tears down the browser context/process, HTTP streams, and jar. Abort clears the
 jar and kills the owned worker process group. The worker prompt exposes only the
 opaque session identifier.
+
+## Canonical fingerprints (ST-08)
+
+Worker preparation commits both fingerprints with the prepared tool specification.
+Canonical JSON sorts object keys recursively, preserves array order and exact string
+bytes, and uses the normalized target origin. HTTP actions cover template/version,
+method, endpoint, headers, body bytes, task input values, and derived query/form input
+locations. Browser actions cover template/version, ordered step types, navigation
+endpoints, selectors, and exact values.
+
+The material context fingerprint covers the opaque session ID, session-cookie digest
+and monotonic material version, plus dependency evidence metadata and session-change
+evidence. Cookie changes produce sanitized `network_event` artifacts containing names,
+digest, and version but never values. The controller advances its run context version
+before preparing an action when the canonical context changes; time alone does not.
+Dispatch rechecks the live session snapshot against the prepared context fingerprint.

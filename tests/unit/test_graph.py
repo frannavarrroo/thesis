@@ -16,10 +16,12 @@ from ctf_harness.contracts.enums import Phase, RunStatus, TaskStatus, Terminatio
 from ctf_harness.contracts.evidence import EvidenceMetadata, EvidenceReference, ExecutionEvent
 from ctf_harness.contracts.findings import Finding, FindingStatusChange, Observation
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state, validate_transition
+from ctf_harness.contracts.session import SessionContextSnapshot
 from ctf_harness.contracts.tasks import PlanTask, TaskProposal, ToolResult
 from ctf_harness.graph import GraphRunExecutor, _commit
 from ctf_harness.ports import ModelRequest, ModelResponse, ToolCapturePort, ToolExecution
 from ctf_harness.prompts import PLANNER_SYSTEM_PROMPT
+from ctf_harness.sessions import empty_session_context
 from ctf_harness.testing.scripted_model import ScriptedModel
 from ctf_harness.testing.scripted_tool import ScriptedTool
 
@@ -165,6 +167,10 @@ def test_full_cycle_trace(worker: Worker, deployment_file: Path) -> None:
     assert state.tasks[0].creation_iteration == 1
     assert state.tasks[0].tool_result == result(1)
     assert state.last_worker_result == state.tasks[0].assessment
+    assert state.tasks[0].context_fingerprint is not None
+    assert state.tasks[0].action_fingerprint is not None
+    assert state.tasks[0].context_version == state.context_version >= 1
+    assert any(event.kind == "action_fingerprinted" for event in state.execution_events)
     assert len(http.calls) == (2 if worker == Worker.HTTP else 0)
     assert len(browser.calls) == (2 if worker == Worker.BROWSER else 0)
     assert len(planner.calls) == 2
@@ -547,6 +553,38 @@ class ClosingFailureTool(ScriptedTool):
         raise RuntimeError("PRIVATE")
 
 
+class ChangingSessionTool(ScriptedTool):
+    def __init__(self) -> None:
+        super().__init__([])
+        self.snapshots = 0
+
+    def session_context(self, session_context_id: str) -> SessionContextSnapshot:
+        self.snapshots += 1
+        if self.snapshots == 1:
+            return empty_session_context(session_context_id)
+        return SessionContextSnapshot(
+            session_context_id=session_context_id,
+            version=1,
+            digest="2" * 64,
+        )
+
+
+def test_changed_session_context_blocks_dispatch(deployment_file: Path) -> None:
+    tool = ChangingSessionTool()
+    executor = GraphRunExecutor(
+        planner=ScriptedModel([response(proposal().model_dump_json())]),
+        http_worker=ScriptedModel([preparation(1)]),
+        browser_worker=ScriptedModel([]),
+        tool=tool,
+    )
+    outcome = asyncio.run(executor.execute(fresh(deployment_file)))
+    assert outcome.termination_reason == TerminationReason.FATAL_ERROR
+    assert outcome.diagnostic_code == "context_changed_before_dispatch"
+    assert tool.snapshots == 2
+    assert tool.calls == ()
+    assert outcome.tasks[0].status == TaskStatus.FAILED
+
+
 def test_cleanup_failure_is_not_success_and_is_not_retried(
     deployment_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -715,8 +753,6 @@ def planned_snapshot(deployment_file: Path) -> dict[str, JsonValue]:
                 "phase": plan.phase.value,
                 "objective": plan.objective,
                 "proposal": plan.task.model_dump(mode="json"),
-                "context_fingerprint": "0" * 64,
-                "action_fingerprint": "0" * 64,
             }
         ],
     )
@@ -751,12 +787,39 @@ def test_illegal_controller_transition(deployment_file: Path, case: str) -> None
     else:
         tasks = data["tasks"]
         assert isinstance(tasks, list) and isinstance(tasks[0], dict)
+        data.update(context_version=1, context_fingerprint="0" * 64)
         tasks[0].update(
-            status="executing", tool_specification=json.loads(preparation(1).content)["tool"]
+            status="executing",
+            tool_specification=json.loads(preparation(1).content)["tool"],
+            context_fingerprint="0" * 64,
+            action_fingerprint="0" * 64,
+            context_version=1,
         )
     after = RunState.model_validate(data)
     with pytest.raises(ValueError):
         validate_transition(before, after)
+
+
+def test_canonical_fingerprints_commit_once_at_preparation(deployment_file: Path) -> None:
+    data = planned_snapshot(deployment_file)
+    before = RunState.model_validate(data)
+    data.update(context_version=1, context_fingerprint="1" * 64)
+    tasks = data["tasks"]
+    assert isinstance(tasks, list) and isinstance(tasks[0], dict)
+    tasks[0].update(
+        status="prepared",
+        tool_specification=json.loads(preparation(1).content)["tool"],
+        context_fingerprint="1" * 64,
+        action_fingerprint="2" * 64,
+        context_version=1,
+    )
+    prepared = RunState.model_validate(data)
+    validate_transition(before, prepared)
+    tampered_data = prepared.model_dump()
+    tampered_data["tasks"][0]["action_fingerprint"] = "3" * 64
+    tampered = RunState.model_validate(tampered_data)
+    with pytest.raises(ValueError, match="canonical fingerprints are immutable"):
+        validate_transition(prepared, tampered)
 
 
 def history_snapshot(deployment_file: Path) -> RunState:

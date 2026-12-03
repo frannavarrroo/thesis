@@ -5,7 +5,7 @@ from typing import Literal, Self
 from pydantic import Field, field_validator, model_validator
 
 from ctf_harness.config import DeploymentConfiguration, FileIdentity, InspectionResult
-from ctf_harness.contracts.base import Counter, Identifier, PositiveInt, Record
+from ctf_harness.contracts.base import Counter, Identifier, PositiveInt, Record, Sha256
 from ctf_harness.contracts.enums import Phase, RunStatus, TaskStatus, TerminationReason
 from ctf_harness.contracts.evidence import (
     EvidenceMetadata,
@@ -58,6 +58,9 @@ class RunState(Record):
     iterations_used: Counter = 0
     request_records: tuple[RequestRecord, ...] = ()
     requests_started: Counter = 0
+    context_version: Counter = 0
+    context_fingerprint: Sha256 | None = None
+    context_evidence_ids: tuple[Identifier, ...] = ()
     execution_events: tuple[ExecutionEvent, ...] = ()
     flag_matches: tuple[FlagMatch, ...] = ()
     status: RunStatus = RunStatus.RUNNING
@@ -89,6 +92,14 @@ class RunState(Record):
             raise ValueError("request counter disagrees with ledger")
         if self.iterations_used > self.config.inputs.max_iterations:
             raise ValueError("iteration counter exceeds configured maximum")
+        if self.context_version == 0 and (
+            self.context_fingerprint is not None or self.context_evidence_ids
+        ):
+            raise ValueError("initial context requires no fingerprint or evidence")
+        if self.context_version > 0 and self.context_fingerprint is None:
+            raise ValueError("advanced context requires a fingerprint")
+        if not set(self.context_evidence_ids) <= evidence.keys():
+            raise ValueError("unresolved run context evidence")
 
         invocations = {
             event.details.get("invocation_id"): (event.task_id, event.details.get("node"))
@@ -119,6 +130,8 @@ class RunState(Record):
             proposal, result, assessment = task.proposal, task.tool_result, task.assessment
             if (
                 not set(proposal.evidence_dependencies) <= evidence.keys()
+                or not set(task.context_evidence_ids) <= evidence.keys()
+                or task.context_version > self.context_version
                 or (proposal.retry_of is None) != (proposal.retry_reason is None)
                 or (proposal.retry_of is not None and proposal.retry_of not in prior)
             ):
@@ -209,8 +222,20 @@ def validate_transition(before: RunState, after: RunState) -> None:
     if (
         after.iterations_used < before.iterations_used
         or after.requests_started < before.requests_started
+        or after.context_version < before.context_version
     ):
         raise ValueError("run counter decreased")
+    if (
+        before.context_fingerprint is not None
+        and after.context_version == before.context_version
+        and after.context_fingerprint != before.context_fingerprint
+    ):
+        raise ValueError("context fingerprint changed without a version")
+    if (
+        after.context_evidence_ids[: len(before.context_evidence_ids)]
+        != before.context_evidence_ids
+    ):
+        raise ValueError("context evidence is append-only")
     if before.status != after.status and _RUN_NEXT.get(before.status) != after.status:
         raise ValueError("illegal run status transition")
     if (
@@ -234,6 +259,10 @@ def validate_transition(before: RunState, after: RunState) -> None:
                 "assessment",
                 "error_code",
                 "interruption_reason",
+                "context_fingerprint",
+                "action_fingerprint",
+                "context_version",
+                "context_evidence_ids",
             }
         ) != new.model_dump(
             exclude={
@@ -243,6 +272,10 @@ def validate_transition(before: RunState, after: RunState) -> None:
                 "assessment",
                 "error_code",
                 "interruption_reason",
+                "context_fingerprint",
+                "action_fingerprint",
+                "context_version",
+                "context_evidence_ids",
             }
         ):
             raise ValueError("task identity or proposal changed")
@@ -262,6 +295,23 @@ def validate_transition(before: RunState, after: RunState) -> None:
             and (old.status != TaskStatus.PLANNED or new.status != TaskStatus.PREPARED)
         ):
             raise ValueError("tool specification requires preparation transition")
+        if (old.context_fingerprint is not None or old.action_fingerprint is not None) and (
+            old.context_fingerprint != new.context_fingerprint
+            or old.action_fingerprint != new.action_fingerprint
+        ):
+            raise ValueError("canonical fingerprints are immutable")
+        if old.status == TaskStatus.PLANNED and new.status == TaskStatus.PREPARED:
+            if (
+                new.context_fingerprint is None
+                or new.action_fingerprint is None
+                or new.context_version < old.context_version
+            ):
+                raise ValueError("preparation requires canonical fingerprints")
+        elif (
+            old.context_version != new.context_version
+            or old.context_evidence_ids != new.context_evidence_ids
+        ):
+            raise ValueError("context metadata requires preparation transition")
         if (
             old.tool_result is None
             and new.tool_result is not None

@@ -15,7 +15,7 @@ from ctf_harness.contracts.labs import normalize_origin
 from ctf_harness.contracts.tasks import HTTPRequest, ToolResult
 from ctf_harness.ports import EvidenceWrite, ToolCapturePort, ToolExecution
 from ctf_harness.scope import scoped_url
-from ctf_harness.sessions import RunCookieJar
+from ctf_harness.sessions import RunCookieJar, session_change_evidence
 
 
 @dataclass(frozen=True)
@@ -146,7 +146,17 @@ class ScopedHTTPTransport:
                 headers=effective_headers,
                 body=body,
             )
+            before_version = self.cookies.snapshot().version
             self.cookies.update_from_set_cookie(normalized, response.set_cookie_headers)
+            after_version = self.cookies.snapshot().version
+            if after_version != before_version:
+                capture.append_evidence(
+                    session_change_evidence(
+                        execution,
+                        self.cookies,
+                        f"{attempt.request_id}-session-context-{after_version}",
+                    )
+                )
             location = response.headers.get("location")
             if response.status not in {301, 302, 303, 307, 308} or location is None:
                 return response
