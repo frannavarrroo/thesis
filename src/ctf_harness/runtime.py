@@ -11,6 +11,7 @@ from ctf_harness.contracts.evidence import (
     RequestRecord,
 )
 from ctf_harness.contracts.regex import RegexMetadata
+from ctf_harness.contracts.report import RunReport
 from ctf_harness.contracts.run import RunInputs, RunState
 from ctf_harness.contracts.tasks import TaskRecord
 from ctf_harness.rejected_output import RejectedOutputArtifact
@@ -28,6 +29,7 @@ class RunOutcome(Record):
     iterations_used: Counter
     requests_started: Counter
     execution_mode: Literal["mock", "live"]
+    report: RunReport | None = None
     regex_metadata: RegexMetadata | None = None
     rejected_outputs: tuple[RejectedOutputArtifact, ...] = ()
     evidence_storage_failed: bool = False

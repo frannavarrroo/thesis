@@ -7,7 +7,7 @@ The package includes typed contracts, local configuration inspection, input pref
 and a sequential LangGraph executor with offline model doubles and explicitly injected
 HTTP/Playwright transports. Target-origin/method enforcement is verified with real
 loopback servers and Chromium. Provider adapters, persistent
-evidence storage, real flag matching, and full reporting remain deferred. Tool captures can be committed to an injected
+evidence storage and file-based reporting remain deferred. Tool captures can be committed to an injected
 evidence store before graph guards run. The noninteractive `run` command uses an
 explicit mock by default that reports live execution as unavailable.
 
@@ -105,8 +105,8 @@ or target call. Python execution callers should use
 The default executor makes no model or target calls. It emits a versioned JSON
 terminal outcome labeled `execution_mode: "mock"`, with `status: "finished"`,
 `termination_reason: "fatal_error"`, `diagnostic_code: "runtime_not_implemented"`,
-and zero iteration/request counters. This outcome is not the future RP-01/RP-02
-report and is not evidence of a lab solve. No artifact directory is created.
+and zero iteration/request counters. This mock outcome has no terminal report and is
+not evidence of a lab solve. No artifact directory is created.
 
 Exit codes are `2` for argument/input/configuration errors, `1` for unavailable
 execution, executor failures, or fatal/invalid/policy outcomes, and `0` for normal
@@ -156,7 +156,8 @@ targets, exact ordered inputs/payloads, and a versioned material context that in
 runtime session state and evidence-linked prerequisites. Run-local deduplication
 blocks undisclosed duplicates and permits at most one retry when newly cited evidence
 proves the material context changed. The report event and minimal outcome do not
-implement RP-01/RP-02 report files or evidence artifacts.
+implement RP-02 report files or evidence artifacts. Graph outcomes include the
+versioned in-memory RP-01 `RunReport`.
 
 ## Tool capture and interrupted runs (AR-06)
 
@@ -233,8 +234,8 @@ immutable while aborted resources close, even if the run deadline passes then.
 
 These guarantees are tested with instrumented offline adapters, including hanging
 calls, overlapping browser subrequests, redirects, stalled cancellation, and a
-separate interpreter shutdown test. A real regex engine, live transport enforcement,
-and disk reports remain deferred. The scripted matcher never executes a regex.
+separate interpreter shutdown test. Live transport enforcement and disk reports
+remain deferred. The scripted matcher never executes a regex.
 Timing assertions allow scheduler overhead; this is not a hard real-time runtime.
 
 ## Scoped HTTP and browser transports (SC-01)

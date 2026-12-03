@@ -46,10 +46,8 @@ The CLI validates input/configuration contracts and calls `preflight_run` before
 invoking an executor once. Preflight initializes registered run state and validates
 the regex before returning that state. No interactive input or retry occurs.
 Executor exceptions return a sanitized local diagnostic and a non-success exit code.
-The versioned `RunOutcome` is a minimal interface result, separate from future
-RP-01/RP-02 reporting; its status is always `finished`. It records run/input/lab
-identity, termination reason, counters, execution mode, a nullable diagnostic, task
-records, evidence metadata, started-request records, and flag matches.
+The versioned `RunOutcome` remains the minimal ledger interface and now includes the
+versioned in-memory RP-01 `RunReport`. Its status is always `finished`.
 Regex preflight uses
 Python `re` without extra flags in an isolated stdlib-only subprocess, passing
 pattern text through JSON stdin. Compilation and `search("")` share the configured
@@ -105,7 +103,8 @@ isolation remains pending.
 
 Prepared tasks commit canonical ST-08 context and action fingerprints. Planned tasks
 carry no canonical fingerprints. ST-09 deduplication and controlled retries use those
-identities. Full report files and persistent rejected-output artifacts remain deferred.
+identities. RP-02 report files/Markdown and persistent rejected-output artifacts
+remain deferred.
 
 ## Capture commits (AR-06)
 
@@ -491,3 +490,17 @@ Denied attempts record a policy denial, reject the task, select `policy_violatio
 and make no tool call. Accepted retries record the prior task, identity, changed
 evidence, and new context version. Deduplication remains run-local; transport
 failures still terminate without automatic retry.
+
+## Deterministic run reports (RP-01)
+
+The graph commits one non-counted `run_started` event, then generates one
+`RunReport` in the terminal report phase. Report construction is pure: it uses
+committed events and state, makes no model/target call, and does not create files.
+The report records stable configuration identity, inputs, versions, counters,
+committed elapsed time, termination and diagnostics, task/evidence/finding ledgers,
+phase transitions, policy denials, errors, capture/truncation coverage, and grounded
+flag evidence when present.
+
+`RunOutcome.report` carries the report for library and CLI JSON consumers. Its
+versioned schema is committed at `schemas/run-report-v1.schema.json`. RP-02 remains
+responsible for JSON files, Markdown, and content-addressed artifact persistence.

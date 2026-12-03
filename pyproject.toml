@@ -37,7 +37,7 @@ packages = ["src/ctf_harness"]
 [tool.hatch.build.targets.sdist]
 include = [
   "/src", "/tests", "/config/*.example.toml", "/manifests", "/catalogues",
-  "/prompts", "/docs", "/scripts", "/requirements", "/requirements-*.md",
+  "/prompts", "/schemas", "/docs", "/scripts", "/requirements", "/requirements-*.md",
   "/.python-version", "/.gitignore", "/README.md", "/pyproject.toml",
 ]
 

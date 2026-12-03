@@ -301,6 +301,14 @@ def test_stop_after_tool_retains_data(
     assert reports[0].evidence_index == terminal.evidence_index
     assert reports[0].request_records == terminal.request_records
     assert reports[0].flag_matches == terminal.flag_matches
+    assert reports[0].report is not None
+    assert reports[0].report.counters.iterations_used == terminal.iterations_used
+    assert reports[0].report.counters.requests_started == terminal.requests_started
+    if stop == "flag":
+        assert reports[0].report.flag is not None
+    else:
+        assert reports[0].report.flag is None
+    assert reports[0].report.capture.truncated_evidence_ids == ("e-1",)
     assert store.read(EvidenceReference(evidence_id="e-1")) == b"prefix FLAG suffix"
     assert "PRIVATE" not in terminal.model_dump_json()
     kinds = [event.kind for event in terminal.execution_events]
@@ -465,6 +473,10 @@ def test_execute_outcome_serializes_retained_data(deployment_file: Path) -> None
     assert outcome.requests_started == 1
     assert outcome.regex_metadata is not None
     assert outcome.regex_metadata.engine == "scripted"
+    assert outcome.report is not None
+    assert outcome.report.tasks == outcome.tasks
+    assert outcome.report.evidence_index == outcome.evidence_index
+    assert outcome.report.errors[0].code == "tool_timeout"
     assert store.read(EvidenceReference(evidence_id="e-1"))
 
 

@@ -233,6 +233,7 @@ def test_immediate_exhaustion(deployment_file: Path) -> None:
     assert trace(state) == ["guard", "planner", "guard", "report", "termination"]
     assert not state.tasks and not http.calls and not browser.calls and not tool.calls
     assert tool.close_calls == 1
+    assert not (deployment_file.parent.parent / "artifacts").exists()
 
 
 @pytest.mark.parametrize(
@@ -374,6 +375,8 @@ def test_duplicate_action_is_policy_denied_without_tool_dispatch(
     assert len(http.calls) == 3
     assert outcome.tasks[1].status == TaskStatus.REJECTED
     assert outcome.policy_denials[0].details["reason"] == "duplicate_action"
+    assert outcome.report is not None
+    assert outcome.report.policy_denials[0].details["reason"] == "duplicate_action"
     assert len(planner.calls) == 2
 
 
@@ -490,6 +493,8 @@ def test_cli_injection_uses_graph(
     assert outcome["execution_mode"] == "mock"
     assert outcome["termination_reason"] == "task_exhausted"
     assert outcome["iterations_used"] == 1
+    assert outcome["report"]["schema_version"] == "1"
+    assert outcome["report"]["run_id"] == outcome["run_id"]
     assert tool.close_calls == 1
 
 

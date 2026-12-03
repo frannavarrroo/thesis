@@ -41,6 +41,7 @@ from ctf_harness.prompts import (
     build_worker_messages,
 )
 from ctf_harness.rejected_output import RejectedOutputArtifact, check_json, save_rejected_output
+from ctf_harness.reporting import build_run_report
 from ctf_harness.retry_policy import evaluate_retry
 from ctf_harness.runtime import RunOutcome
 from ctf_harness.scope import PolicyViolation, safe_url
@@ -196,6 +197,7 @@ class _Controller:
             await self.supervisor.close()
 
     async def run(self, state: RunState) -> tuple[RunState, RunOutcome]:
+        state = _event(state, "run_started")
         graph = StateGraph(_GraphState)
         graph.add_node("guard", RunnableLambda(self.guard))
         graph.add_node("planner", RunnableLambda(self.plan))
@@ -850,6 +852,7 @@ class _Controller:
         state = _event(state, "report", termination_reason=reason.value)
         state = _commit(state, status=RunStatus.FINISHED)
         state = _event(state, "termination", termination_reason=reason.value)
+        report = build_run_report(state, execution_mode=self.execution_mode)
         errors = [event for event in state.execution_events if event.kind == "error"]
         outcome = RunOutcome(
             run_id=state.run_id,
@@ -859,6 +862,7 @@ class _Controller:
             iterations_used=state.iterations_used,
             requests_started=state.requests_started,
             execution_mode=self.execution_mode,
+            report=report,
             regex_metadata=state.regex_metadata,
             rejected_outputs=tuple(
                 RejectedOutputArtifact.model_validate(event.details)
