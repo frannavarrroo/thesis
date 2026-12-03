@@ -63,10 +63,16 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
             # Adapter exceptions can contain secrets. Never echo their text.
             print("Execution error: executor_failed", file=sys.stderr)
             return 1
+        if outcome.report_persistence_failed:
+            print(
+                "Report persistence error: report_persistence_failed",
+                file=sys.stderr,
+            )
         print(outcome.model_dump_json(indent=2))
         return (
             1
-            if outcome.evidence_storage_failed
+            if outcome.report_persistence_failed
+            or outcome.evidence_storage_failed
             or outcome.termination_reason
             in {
                 TerminationReason.FATAL_ERROR,

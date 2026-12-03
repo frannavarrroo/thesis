@@ -103,8 +103,8 @@ isolation remains pending.
 
 Prepared tasks commit canonical ST-08 context and action fingerprints. Planned tasks
 carry no canonical fingerprints. ST-09 deduplication and controlled retries use those
-identities. RP-02 report files/Markdown and persistent rejected-output artifacts
-remain deferred.
+identities. RP-02 report files/Markdown are implemented for live runs; persistent
+rejected-output artifacts remain deferred.
 
 ## Capture commits (AR-06)
 
@@ -501,6 +501,21 @@ committed elapsed time, termination and diagnostics, task/evidence/finding ledge
 phase transitions, policy denials, errors, capture/truncation coverage, and grounded
 flag evidence when present.
 
-`RunOutcome.report` carries the report for library and CLI JSON consumers. Its
-versioned schema is committed at `schemas/run-report-v1.schema.json`. RP-02 remains
-responsible for JSON files, Markdown, and content-addressed artifact persistence.
+`RunOutcome.report` carries the report for library and CLI JSON consumers. Version 2
+adds explicit flag/confirmed/inconclusive conclusions. Its schema is committed at
+`schemas/run-report-v2.schema.json`; version 1 remains for historical compatibility.
+
+## Persistent report artifacts (RP-02)
+
+Live graph execution auto-writes one run directory under the configured artifact
+directory: `runs/<sha256(run_id)>/report.json`, `report.md`, and content-addressed
+`evidence/<sha256>` files. Evidence bytes are verified before writing and identical
+content files are reused. JSON is written last, so a complete JSON report implies its
+Markdown and evidence dependencies were persisted.
+
+JSON and Markdown derive from the same RP-01 object. Markdown states flag status,
+confirmed findings, and incomplete/inconclusive status, and explicitly avoids treating
+absence of findings as proof of security. `RunOutcome.report_artifacts` records
+relative paths, hashes, and byte counts. Persistence failure sets
+`report_persistence_failed`, preserves the selected termination reason, records a
+sanitized error, and makes the CLI exit unsuccessfully.

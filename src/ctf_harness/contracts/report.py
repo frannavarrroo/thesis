@@ -62,8 +62,27 @@ class FlagEvidence(Record):
     evidence: EvidenceMetadata
 
 
+class ReportConclusion(Record):
+    flag_found: bool
+    confirmed_finding_ids: tuple[Identifier, ...]
+    inconclusive: bool
+
+
+class ArtifactFile(Record):
+    relative_path: Identifier
+    sha256: Sha256
+    byte_count: Counter
+
+
+class ReportArtifacts(Record):
+    directory: Identifier
+    json_file: ArtifactFile
+    markdown_file: ArtifactFile
+    evidence: tuple[ArtifactFile, ...]
+
+
 class RunReport(Record):
-    schema_version: Literal["1"] = "1"
+    schema_version: Literal["2"] = "2"
     report_id: Sha256
     generated_at: AwareDatetime
     run_id: Identifier
@@ -81,6 +100,7 @@ class RunReport(Record):
     completed_at: AwareDatetime
     counters: ReportCounters
     termination_reason: TerminationReason
+    conclusion: ReportConclusion
     diagnostic_code: Identifier | None
     flag: FlagEvidence | None
     tasks: tuple[TaskRecord, ...]

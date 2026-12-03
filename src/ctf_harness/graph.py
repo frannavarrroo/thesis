@@ -41,6 +41,7 @@ from ctf_harness.prompts import (
     build_worker_messages,
 )
 from ctf_harness.rejected_output import RejectedOutputArtifact, check_json, save_rejected_output
+from ctf_harness.report_writer import LocalRunReportWriter, ReportWriter
 from ctf_harness.reporting import build_run_report
 from ctf_harness.retry_policy import evaluate_retry
 from ctf_harness.runtime import RunOutcome
@@ -118,6 +119,7 @@ class GraphRunExecutor:
         evidence_store: EvidenceStore | None = None,
         flag_matcher: FlagMatcher | None = None,
         execution_mode: Literal["mock", "live"] = "mock",
+        report_writer: ReportWriter | None = None,
     ) -> None:
         self._planner = planner
         self._workers = {Worker.HTTP: http_worker, Worker.BROWSER: browser_worker}
@@ -125,6 +127,9 @@ class GraphRunExecutor:
         self._store = evidence_store
         self._matcher = flag_matcher
         self._execution_mode = execution_mode
+        if report_writer is None and execution_mode == "live" and evidence_store is not None:
+            report_writer = LocalRunReportWriter(evidence_store)
+        self._report_writer = report_writer
         self._running = False
         self._broken = False
 
@@ -153,6 +158,7 @@ class GraphRunExecutor:
             self._tool,
             self._store,
             self._matcher,
+            self._report_writer,
             state.config.deployment.limits,
             self._execution_mode,
         )
@@ -179,6 +185,7 @@ class _Controller:
         tool: ToolPort,
         store: EvidenceStore | None,
         matcher: FlagMatcher | None,
+        report_writer: ReportWriter | None,
         limits: Limits,
         execution_mode: Literal["mock", "live"],
     ) -> None:
@@ -188,6 +195,7 @@ class _Controller:
         self.tool = tool
         self.store = store
         self.matcher = matcher
+        self.report_writer = report_writer
         self.closed = False
         self.supervisor = Supervisor(limits, tool, matcher)
 
@@ -853,6 +861,19 @@ class _Controller:
         state = _commit(state, status=RunStatus.FINISHED)
         state = _event(state, "termination", termination_reason=reason.value)
         report = build_run_report(state, execution_mode=self.execution_mode)
+        report_artifacts = None
+        report_persistence_failed = False
+        if self.report_writer is not None:
+            try:
+                report_artifacts = self.report_writer.write(state, report)
+            except Exception:
+                report_persistence_failed = True
+                state = _event(
+                    state,
+                    "error",
+                    node="report",
+                    code="report_persistence_failed",
+                )
         errors = [event for event in state.execution_events if event.kind == "error"]
         outcome = RunOutcome(
             run_id=state.run_id,
@@ -863,6 +884,8 @@ class _Controller:
             requests_started=state.requests_started,
             execution_mode=self.execution_mode,
             report=report,
+            report_artifacts=report_artifacts,
+            report_persistence_failed=report_persistence_failed,
             regex_metadata=state.regex_metadata,
             rejected_outputs=tuple(
                 RejectedOutputArtifact.model_validate(event.details)

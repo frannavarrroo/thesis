@@ -493,7 +493,7 @@ def test_cli_injection_uses_graph(
     assert outcome["execution_mode"] == "mock"
     assert outcome["termination_reason"] == "task_exhausted"
     assert outcome["iterations_used"] == 1
-    assert outcome["report"]["schema_version"] == "1"
+    assert outcome["report"]["schema_version"] == "2"
     assert outcome["report"]["run_id"] == outcome["run_id"]
     assert tool.close_calls == 1
 

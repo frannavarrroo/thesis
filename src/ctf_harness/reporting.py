@@ -4,10 +4,12 @@ import hashlib
 from collections import Counter as CounterMap
 
 from ctf_harness import __version__
+from ctf_harness.contracts.enums import FindingStatus
 from ctf_harness.contracts.report import (
     CaptureCoverage,
     FlagEvidence,
     PhaseTransition,
+    ReportConclusion,
     ReportCounters,
     ReportError,
     ReportVersions,
@@ -84,6 +86,11 @@ def build_run_report(state: RunState, *, execution_mode: str) -> RunReport:
         if metadata is None:
             raise ValueError("flag evidence does not resolve")
         flag = FlagEvidence(match=match, evidence=metadata)
+    confirmed_finding_ids = tuple(
+        finding.finding_id
+        for finding in state.findings
+        if finding.status == FindingStatus.CONFIRMED
+    )
     deployment = state.config.deployment
     payload: dict[str, object] = {
         "generated_at": completed.timestamp.isoformat(),
@@ -115,6 +122,11 @@ def build_run_report(state: RunState, *, execution_mode: str) -> RunReport:
             elapsed_seconds=(completed.timestamp - started.timestamp).total_seconds(),
         ).model_dump(mode="json"),
         "termination_reason": state.termination_reason.value,
+        "conclusion": ReportConclusion(
+            flag_found=flag is not None,
+            confirmed_finding_ids=confirmed_finding_ids,
+            inconclusive=flag is None and not confirmed_finding_ids,
+        ).model_dump(mode="json"),
         "diagnostic_code": errors[-1].code if errors else None,
         "flag": flag.model_dump(mode="json") if flag is not None else None,
         "tasks": [item.model_dump(mode="json") for item in state.tasks],

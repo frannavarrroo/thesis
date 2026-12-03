@@ -11,14 +11,14 @@ from ctf_harness.contracts.evidence import (
     RequestRecord,
 )
 from ctf_harness.contracts.regex import RegexMetadata
-from ctf_harness.contracts.report import RunReport
+from ctf_harness.contracts.report import ReportArtifacts, RunReport
 from ctf_harness.contracts.run import RunInputs, RunState
 from ctf_harness.contracts.tasks import TaskRecord
 from ctf_harness.rejected_output import RejectedOutputArtifact
 
 
 class RunOutcome(Record):
-    """Minimal terminal interface result, not an RP-01/RP-02 report."""
+    """Terminal interface result containing the RP-01 report and artifact metadata."""
 
     schema_version: Literal["1"] = "1"
     run_id: Identifier
@@ -30,6 +30,8 @@ class RunOutcome(Record):
     requests_started: Counter
     execution_mode: Literal["mock", "live"]
     report: RunReport | None = None
+    report_artifacts: ReportArtifacts | None = None
+    report_persistence_failed: bool = False
     regex_metadata: RegexMetadata | None = None
     rejected_outputs: tuple[RejectedOutputArtifact, ...] = ()
     evidence_storage_failed: bool = False

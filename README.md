@@ -6,10 +6,10 @@ CTF laboratories. The specification is [requirements-revised.md](requirements-re
 The package includes typed contracts, local configuration inspection, input preflight,
 and a sequential LangGraph executor with offline model doubles and explicitly injected
 HTTP/Playwright transports. Target-origin/method enforcement is verified with real
-loopback servers and Chromium. Provider adapters, persistent
-evidence storage and file-based reporting remain deferred. Tool captures can be committed to an injected
-evidence store before graph guards run. The noninteractive `run` command uses an
-explicit mock by default that reports live execution as unavailable.
+loopback servers and Chromium. Provider adapters remain deferred. Tool captures can be
+committed to an injected evidence store before graph guards run; live runs export
+content-addressed evidence with JSON and Markdown reports. The noninteractive `run`
+command uses an explicit mock by default that reports live execution as unavailable.
 
 ## Development setup
 
@@ -157,7 +157,8 @@ runtime session state and evidence-linked prerequisites. Run-local deduplication
 blocks undisclosed duplicates and permits at most one retry when newly cited evidence
 proves the material context changed. The report event and minimal outcome do not
 implement RP-02 report files or evidence artifacts. Graph outcomes include the
-versioned in-memory RP-01 `RunReport`.
+versioned RP-01 `RunReport`; live graph outcomes also include persisted RP-02 artifact
+metadata.
 
 ## Tool capture and interrupted runs (AR-06)
 
@@ -193,11 +194,11 @@ Trusted offline transports can raise `ToolTimeoutError`, `RunDeadlineError`, or
 signal interfaces remain available, and the AR-07 supervisor also enforces real
 timers and dispatch reservations. Generic tool errors retain accepted captures.
 
-Both terminal state and minimal `RunOutcome` include `tasks`, `evidence_index`,
+Both terminal state and `RunOutcome` include `tasks`, `evidence_index`,
 `request_records`, and `flag_matches`. Evidence bytes remain readable from the
-injected store. This additive output change keeps schema version `1`; it does not
-produce RP-01/RP-02 report files or disk artifacts. `tests/unit/test_capture.py`
-verifies the commit ordering and interruption behavior with offline doubles.
+injected store. RP-02 report persistence exports content-addressed evidence and
+JSON/Markdown files for live runs. `tests/unit/test_capture.py` verifies commit
+ordering and interruption behavior with offline doubles.
 
 ## Deadline supervision and dispatch budgets (AR-07)
 
@@ -234,8 +235,8 @@ immutable while aborted resources close, even if the run deadline passes then.
 
 These guarantees are tested with instrumented offline adapters, including hanging
 calls, overlapping browser subrequests, redirects, stalled cancellation, and a
-separate interpreter shutdown test. Live transport enforcement and disk reports
-remain deferred. The scripted matcher never executes a regex.
+separate interpreter shutdown test. Live transport enforcement remains deferred.
+The scripted matcher never executes a regex.
 Timing assertions allow scheduler overhead; this is not a hard real-time runtime.
 
 ## Scoped HTTP and browser transports (SC-01)
