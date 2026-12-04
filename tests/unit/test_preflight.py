@@ -15,6 +15,7 @@ from ctf_harness.config import inspect_configuration
 from ctf_harness.contracts.run import RunInputs, RunState
 from ctf_harness.preflight import PreflightError, preflight_run
 from ctf_harness.runtime import RunOutcome, failure_outcome
+from ctf_harness.streaming import RunStreamSink
 
 
 @pytest.mark.parametrize("pattern", [r"FLAG\{[^}]+\}", " flag ", "(?i)flag", "(?=FLAG)"])
@@ -68,7 +69,9 @@ class SpyExecutor:
         self.model = AsyncMock()
         self.target = AsyncMock()
 
-    async def execute(self, state: RunState) -> RunOutcome:
+    async def execute(
+        self, state: RunState, *, event_sink: RunStreamSink | None = None
+    ) -> RunOutcome:
         self.calls += 1
         await self.model()
         await self.target()

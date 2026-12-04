@@ -22,6 +22,7 @@ from ctf_harness.graph import GraphRunExecutor, _commit
 from ctf_harness.ports import ModelRequest, ModelResponse, ToolCapturePort, ToolExecution
 from ctf_harness.prompts import PLANNER_SYSTEM_PROMPT
 from ctf_harness.sessions import empty_session_context
+from ctf_harness.streaming import RunStreamEvent
 from ctf_harness.testing.scripted_model import ScriptedModel
 from ctf_harness.testing.scripted_tool import ScriptedTool
 
@@ -198,6 +199,83 @@ def test_full_cycle_trace(worker: Worker, deployment_file: Path) -> None:
     assert len(planner_payload["untrusted_data"]["planner_history"]["messages"]) == 3
 
 
+def test_debug_stream_emits_node_and_model_events(deployment_file: Path) -> None:
+    executor, _, _, _, _ = executor_for([exhausted()])
+    events: list[RunStreamEvent] = []
+    state = asyncio.run(executor.run(fresh(deployment_file), event_sink=events.append))
+    assert state.termination_reason == TerminationReason.TASK_EXHAUSTED
+    assert [event.sequence for event in events] == list(range(1, len(events) + 1))
+    assert [(event.node, event.event_type) for event in events] == [
+        ("guard", "node_start"),
+        ("guard", "node_end"),
+        ("route", "route"),
+        ("planner", "node_start"),
+        ("planner", "model_request"),
+        ("planner", "model_response"),
+        ("planner", "node_end"),
+        ("guard", "node_start"),
+        ("guard", "node_end"),
+        ("route", "route"),
+        ("report", "node_start"),
+        ("report", "node_end"),
+    ]
+    request = next(event for event in events if event.event_type == "model_request")
+    assert request.payload["schema_id"] == "PlannerDecision"
+    messages = request.payload["messages"]
+    assert isinstance(messages, list) and len(messages) == 2
+    response = next(event for event in events if event.event_type == "model_response")
+    assert response.payload["content"] == ('{"kind":"task_exhausted","reason":"script complete"}')
+    planner_start = next(
+        event for event in events if event.node == "planner" and event.event_type == "node_start"
+    )
+    assert "active_task" in planner_start.payload
+    assert "config" not in planner_start.payload
+
+
+def test_debug_stream_sink_failure_does_not_change_run(deployment_file: Path) -> None:
+    executor, _, _, _, _ = executor_for([exhausted()])
+
+    def fail(_: RunStreamEvent) -> None:
+        raise RuntimeError("PRIVATE")
+
+    state = asyncio.run(executor.run(fresh(deployment_file), event_sink=fail))
+    assert state.termination_reason == TerminationReason.TASK_EXHAUSTED
+
+
+def test_debug_stream_exposes_tool_inputs_and_outputs(deployment_file: Path) -> None:
+    executor, _, _, _, _ = executor_for(
+        [response(proposal().model_dump_json()), exhausted()],
+        [preparation(1), interpretation(1)],
+        tools=[result(1)],
+    )
+    events: list[RunStreamEvent] = []
+    state = asyncio.run(executor.run(fresh(deployment_file), event_sink=events.append))
+    assert state.termination_reason == TerminationReason.TASK_EXHAUSTED
+    tool_start = next(
+        event for event in events if event.node == "tool" and event.event_type == "node_start"
+    )
+    started_task = tool_start.payload["active_task"]
+    assert isinstance(started_task, dict)
+    specification = started_task["tool_specification"]
+    assert isinstance(specification, dict)
+    assert specification["kind"] == "http"
+    tool_end = next(
+        event for event in events if event.node == "tool" and event.event_type == "node_end"
+    )
+    finished_task = tool_end.payload["active_task"]
+    assert isinstance(finished_task, dict)
+    result_value = finished_task["tool_result"]
+    assert isinstance(result_value, dict)
+    assert result_value["invocation_id"] == "invocation-3"
+    worker_request = next(
+        event
+        for event in events
+        if event.node == "worker_interpret" and event.event_type == "model_request"
+    )
+    worker_messages = worker_request.payload["messages"]
+    assert isinstance(worker_messages, list) and len(worker_messages) == 2
+
+
 def test_alternating_workers_and_revisited_phases(deployment_file: Path) -> None:
     workers = [Worker.HTTP, Worker.BROWSER, Worker.HTTP]
     phases = [Phase.EXPLOITATION, Phase.VULNERABILITY_ANALYSIS, Phase.RECONNAISSANCE]
@@ -269,6 +347,18 @@ def test_unsupported_worker_and_simultaneous_tasks(deployment_file: Path) -> Non
         state = asyncio.run(executor.run(fresh(deployment_file)))
         assert_terminal(state, TerminationReason.INVALID_OUTPUT)
         assert not http.calls and not browser.calls and not tool.calls
+
+
+def test_uncertified_vulnerability_class_is_rejected(deployment_file: Path) -> None:
+    unsupported = proposal().model_dump(mode="json")
+    task_value = unsupported["task"]
+    assert isinstance(task_value, dict)
+    task_value["vulnerability_class"] = "ssrf"
+    executor, planner, http, browser, tool = executor_for([response(json.dumps(unsupported))])
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.INVALID_OUTPUT)
+    assert len(planner.calls) == 1
+    assert not http.calls and not browser.calls and not tool.calls
 
 
 @pytest.mark.parametrize("stage", ["prepare", "interpret", "tool_task", "tool_invocation"])
@@ -390,7 +480,7 @@ def test_context_overflow_prevents_second_planner_model_call(deployment_file: Pa
         [preparation(1), interpretation(1, explanation="X" * 5000)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=2500)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=4000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 5
@@ -403,11 +493,12 @@ def test_context_overflow_prevents_second_planner_model_call(deployment_file: Pa
 def test_context_overflow_prevents_worker_prepare_model_call(
     deployment_file: Path,
 ) -> None:
+    oversized = proposal().model_copy(update={"objective": "X" * 5000})
     executor, planner, http, _, tool = executor_for(
-        [response(proposal().model_dump_json())],
+        [response(oversized.model_dump_json())],
         [preparation(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=1700)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=3200)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 2
@@ -439,7 +530,7 @@ def test_context_overflow_prevents_worker_interpret_model_call(
         [huge_preparation, interpretation(1)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=2200)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=3500)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 4

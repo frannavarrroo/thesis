@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import cast
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -14,8 +15,7 @@ from ctf_harness.contracts.tasks import (
     WorkerResult,
 )
 
-# Pydantic accepts Annotated unions; mypy's TypeForm support still rejects this alias.
-planner_adapter: TypeAdapter[PlanTask | TaskExhausted] = TypeAdapter(PlannerDecision)  # type: ignore[arg-type]
+planner_adapter = TypeAdapter(cast(type[PlanTask | TaskExhausted], PlannerDecision))
 
 
 def test_initial_state_and_round_trip(deployment_file: Path) -> None:

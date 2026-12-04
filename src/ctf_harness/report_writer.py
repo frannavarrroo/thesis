@@ -19,9 +19,35 @@ class ReportWriter(Protocol):
     def write(self, state: RunState, report: RunReport) -> ReportArtifacts: ...
 
 
+def ensure_private_directory(root: Path, relative: Path) -> Path:
+    """Create and chmod every directory from root through relative to 0700."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root.chmod(0o700)
+    current = root
+    for part in relative.parts:
+        if part in {"", "."}:
+            continue
+        current = current / part
+        current.mkdir(mode=0o700, exist_ok=True)
+        current.chmod(0o700)
+    return current
+
+
+def write_private_text(path: Path, content: str) -> None:
+    """Truncate or create a text file with owner-only permissions."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(content)
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def _artifact_file(root: Path, relative: Path, content: bytes) -> ArtifactFile:
     destination = root / relative
-    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ensure_private_directory(root, relative.parent)
     try:
         descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
@@ -168,7 +194,7 @@ class LocalRunReportWriter:
         root = deployment.parent / state.config.deployment.artifact_directory
         run_key = hashlib.sha256(state.run_id.encode("utf-8")).hexdigest()
         relative_directory = Path("runs") / run_key
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ensure_private_directory(root, Path("."))
 
         evidence_files: dict[str, ArtifactFile] = {}
         for metadata in state.evidence_index:

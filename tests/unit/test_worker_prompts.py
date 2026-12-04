@@ -1,5 +1,6 @@
 """ST-06 fresh worker prompt projection acceptance."""
 
+import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,7 +25,9 @@ from ctf_harness.contracts.tasks import (
     TaskRecord,
     ToolResult,
 )
+from ctf_harness.ports import EvidenceWrite
 from ctf_harness.prompts import (
+    PLANNER_SYSTEM_PROMPT,
     PROMPT_REVISION,
     WORKER_INTERPRET_SYSTEM_PROMPT,
     WORKER_PREPARE_SYSTEM_PROMPT,
@@ -32,6 +35,7 @@ from ctf_harness.prompts import (
     build_worker_messages,
     prompt_tokens,
 )
+from ctf_harness.testing.capture import InMemoryEvidenceStore
 
 
 def fresh(deployment_file: Path, input_tokens: int | None = None) -> RunState:
@@ -124,11 +128,12 @@ def captured(
     state: RunState,
     stage: str = "worker_prepare",
     invocation: str = "invocation-1",
+    store: InMemoryEvidenceStore | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
     if stage == "worker_prepare":
-        messages = build_worker_messages(state, "worker_prepare", invocation)
+        messages = build_worker_messages(state, "worker_prepare", invocation, store)
     else:
-        messages = build_worker_messages(state, "worker_interpret", invocation)
+        messages = build_worker_messages(state, "worker_interpret", invocation, store)
     payload = json.loads(messages[1].content)
     assert isinstance(payload, dict)
     return messages[0].content, messages[1].content, payload
@@ -161,6 +166,7 @@ def test_prepare_prompt_has_mandatory_trusted_and_untrusted_fields(
     assert set(trusted) == {
         "worker",
         "target_origin",
+        "target_url",
         "lab_id",
         "lab_revision",
         "session_context_id",
@@ -171,6 +177,7 @@ def test_prepare_prompt_has_mandatory_trusted_and_untrusted_fields(
     }
     assert trusted["worker"] == "HTTPWorker"
     assert trusted["target_origin"] == "http://example.invalid:8080"
+    assert trusted["target_url"] == "http://example.invalid:8080"
     assert trusted["lab_id"] == "synthetic-example"
     assert trusted["session_context_id"] == "session:run-1"
     assert trusted["policy"] == {
@@ -325,6 +332,131 @@ def test_prepare_and_interpret_have_distinct_tool_result_context(
     assert interpret["untrusted_data"]["task"]["tool_specification"]["kind"] == "http"
 
 
+def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
+    assert "concrete nonempty" in PLANNER_SYSTEM_PROMPT
+    assert "evidence_dependencies" in PLANNER_SYSTEM_PROMPT
+    assert '"observation_spans":[]' in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "0 <= start < end" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "must appear as ?q=" in WORKER_PREPARE_SYSTEM_PROMPT
+    assert "fixed query or form field" in WORKER_PREPARE_SYSTEM_PROMPT
+    assert "application/x-www-form-urlencoded" in WORKER_PREPARE_SYSTEM_PROMPT
+
+
+def test_interpret_prompt_contains_bounded_current_evidence(deployment_file: Path) -> None:
+    content = (
+        b"<html><title>Admin Login</title>"
+        b'<form action="/login" method="post">'
+        b'<input type="text" name="username">'
+        b"</form></html>"
+    )
+    digest = hashlib.sha256(content).hexdigest()
+    metadata = EvidenceMetadata(
+        evidence_id="current-evidence",
+        captured_at=datetime.now(UTC),
+        task_id="task-1",
+        invocation_id="invocation-result",
+        content_hash=digest,
+        artifact_location=f"sha256:{digest}",
+        kind="response_body",
+        media_type="text/html",
+        encoding="utf-8",
+        stored_bytes=len(content),
+        truncated=False,
+    )
+    result = ToolResult(
+        task_id="task-1",
+        invocation_id="invocation-result",
+        evidence_ids=("current-evidence",),
+    )
+    executing = task(
+        status=TaskStatus.EXECUTING,
+        tool_specification=HTTPRequest(
+            kind="http",
+            method="GET",
+            url="http://example.invalid:8080/",
+            headers={},
+        ),
+        tool_result=result,
+    )
+    state = active_state(
+        fresh(deployment_file),
+        executing,
+        evidence_index=(metadata,),
+        execution_events=(event("event-result", "invocation-result", "tool", "task-1"),),
+    )
+    store = InMemoryEvidenceStore()
+    store.append(EvidenceWrite(metadata=metadata, content=content))
+    _, _, payload = captured(state, "worker_interpret", store=store)
+    evidence = payload["untrusted_data"]["tool_evidence"]
+    assert evidence["omitted"] == 0
+    (item,) = evidence["items"]
+    assert item["evidence_id"] == "current-evidence"
+    assert item["kind"] == "response_body"
+    assert item["media_type"] == "text/html"
+    assert item["truncated"] is False
+    assert item["character_count"] == len(content)
+    assert item["excerpt_characters"] == len(content)
+    assert item["text"] == content.decode()
+    assert item["outline_omitted"] == 0
+    assert [(entry["kind"], entry["label"]) for entry in item["outline"]] == [
+        ("title", "Admin Login"),
+        ("form", "form action=/login method=post"),
+        ("input", "input type=text name=username"),
+    ]
+
+
+def test_oversized_interpret_evidence_is_trimmed_and_marked(deployment_file: Path) -> None:
+    content = b"<html>" + b"X" * 5000 + b"</html>"
+    digest = hashlib.sha256(content).hexdigest()
+    metadata = EvidenceMetadata(
+        evidence_id="large-evidence",
+        captured_at=datetime.now(UTC),
+        task_id="task-1",
+        invocation_id="invocation-result",
+        content_hash=digest,
+        artifact_location=f"sha256:{digest}",
+        kind="response_body",
+        media_type="text/html",
+        encoding="utf-8",
+        stored_bytes=len(content),
+        truncated=False,
+    )
+    result = ToolResult(
+        task_id="task-1",
+        invocation_id="invocation-result",
+        evidence_ids=("large-evidence",),
+    )
+    executing = task(
+        status=TaskStatus.EXECUTING,
+        tool_specification=HTTPRequest(
+            kind="http",
+            method="GET",
+            url="http://example.invalid:8080/",
+            headers={},
+        ),
+        tool_result=result,
+    )
+    state = with_limit(
+        active_state(
+            fresh(deployment_file),
+            executing,
+            evidence_index=(metadata,),
+            execution_events=(event("event-result", "invocation-result", "tool", "task-1"),),
+        ),
+        3400,
+    )
+    store = InMemoryEvidenceStore()
+    store.append(EvidenceWrite(metadata=metadata, content=content))
+    messages = build_worker_messages(state, "worker_interpret", "invocation-1", store)
+    payload = json.loads(messages[1].content)
+    evidence = payload["untrusted_data"]["tool_evidence"]
+    assert prompt_tokens(messages) <= 3400
+    assert evidence["omitted"] == 0
+    assert len(evidence["items"]) == 1
+    assert evidence["items"][0]["truncated"] is True
+    assert len(evidence["items"][0]["text"]) < len(content)
+
+
 def test_worker_prompt_excludes_prior_task_and_private_conversation(
     deployment_file: Path,
 ) -> None:
@@ -392,11 +524,11 @@ def test_worker_projection_is_deterministic_and_within_limit(deployment_file: Pa
 
 
 def test_worker_observations_are_trimmed_and_marked(deployment_file: Path) -> None:
-    state = with_limit(dependency_state(deployment_file, padding=500), 2400)
+    state = with_limit(dependency_state(deployment_file, padding=500), 3000)
     messages = build_worker_messages(state, "worker_prepare", "invocation-1")
     payload = json.loads(messages[1].content)
     observations = payload["untrusted_data"]["relevant_observations"]
-    assert prompt_tokens(messages) <= 2400
+    assert prompt_tokens(messages) <= 3000
     assert observations["omitted"] > 0
     assert len(observations["items"]) < 2
     if observations["items"]:

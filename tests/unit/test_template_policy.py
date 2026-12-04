@@ -80,6 +80,40 @@ def test_cookie_header_can_be_merged_by_runtime_session() -> None:
     )
 
 
+def test_reviewed_arbitrary_text_parameter_accepts_sqli_payload() -> None:
+    template = ActionTemplate(
+        template_id="sqli-search",
+        revision="1",
+        description="Reviewed SELECT-only SQLi search",
+        methods=("GET",),
+        endpoint_paths=("/search",),
+        parameter_constraints={"arbitrary_query": ["q"]},
+        browser_steps=(),
+        expected_side_effects=("request_counters",),
+        review_reference="fixture",
+        enabled=True,
+        request_rules=(RequestRule(method="GET", path="/search", arbitrary_query=("q",)),),
+    )
+    url = "http://example.invalid/search?q=%27%20UNION%20SELECT%20flag%20FROM%20flags--"
+    authorize_request(template, "GET", url, {}, b"")
+    with pytest.raises(PolicyViolation, match="template_request_denied"):
+        authorize_request(
+            template,
+            "GET",
+            "http://example.invalid/search?q=value&extra=1",
+            {},
+            b"",
+        )
+    with pytest.raises(PolicyViolation, match="template_request_denied"):
+        authorize_request(
+            template,
+            "GET",
+            "http://example.invalid/search?q=line%0Abreak",
+            {},
+            b"",
+        )
+
+
 @pytest.mark.parametrize("failure", ["missing", "stale", "lab_revision", "valid"])
 def test_manifest_requires_current_review(deployment_file: Path, failure: str) -> None:
     path = deployment_file.parent.parent / "manifests/labs/example.json"

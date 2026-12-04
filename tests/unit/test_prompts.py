@@ -145,7 +145,7 @@ def append_history(
 def test_empty_history_contains_all_mandatory_fields(deployment_file: Path) -> None:
     system, _, payload = captured(fresh(deployment_file))
     assert "TARGET_PAGE_MARKER" not in system
-    assert payload["schema_version"] == "2"
+    assert payload["schema_version"] == "3"
     assert payload["prompt_revision"] == PLANNER_PROMPT_REVISION
     assert payload["budget"] == {
         "tokenizer": "utf8-byte-ceiling-v1",
@@ -171,6 +171,8 @@ def test_empty_history_contains_all_mandatory_fields(deployment_file: Path) -> N
     }
     assert trusted["scope"] == {
         "target_origin": "http://example.invalid:8080",
+        "target_url": "http://example.invalid:8080",
+        "success_regex": "FLAG",
         "lab_id": "synthetic-example",
         "lab_revision": "1",
     }
@@ -221,11 +223,11 @@ def test_long_history_keeps_only_last_six_planner_messages(deployment_file: Path
 
 def test_oversized_history_trims_oldest_message_first(deployment_file: Path) -> None:
     state = append_history(fresh(deployment_file), 11, padding=50)
-    bounded = with_limit(state, 1900)
+    bounded = with_limit(state, 3400)
     messages = build_planner_messages(bounded, "invocation-1")
     payload = json.loads(messages[1].content)
     history = payload["untrusted_data"]["planner_history"]
-    assert planner_prompt_tokens(messages) <= 1900
+    assert planner_prompt_tokens(messages) <= 3400
     assert [item["message_id"] for item in history["messages"]] == ["history-planner-message-10"]
     assert history["omitted"] == 10
 
@@ -384,10 +386,10 @@ def test_memory_is_ordered_newest_first_with_id_tie_break(deployment_file: Path)
 
 def test_memory_is_trimmed_before_history(deployment_file: Path) -> None:
     state = append_history(memory_state(deployment_file), 5)
-    bounded = with_limit(state, 3100)
+    bounded = with_limit(state, 4700)
     messages = build_planner_messages(bounded, "invocation-1")
     payload = json.loads(messages[1].content)
-    assert planner_prompt_tokens(messages) <= 3100
+    assert planner_prompt_tokens(messages) <= 4700
     assert len(payload["untrusted_data"]["planner_history"]["messages"]) == 6
     assert payload["untrusted_data"]["planner_history"]["omitted"] == 0
     assert 0 < len(payload["untrusted_data"]["memory"]["items"]) < 7
@@ -467,6 +469,21 @@ def test_projection_is_deterministic_and_within_configured_limit(
     second = build_planner_messages(state, "invocation-1")
     assert first == second
     assert planner_prompt_tokens(first) <= state.config.deployment.limits.model_input_tokens
+
+
+def test_planner_sees_full_requested_target_url() -> None:
+    inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
+    state = initial_state(
+        "run-level3",
+        RunInputs(
+            target_url="http://172.30.2.10/level3.php",
+            max_iterations=10,
+            flag_regex="FLAG",
+        ),
+        inspection,
+    )
+    _, _, payload = captured(state)
+    assert payload["trusted_context"]["scope"]["target_url"] == ("http://172.30.2.10/level3.php")
 
 
 def test_unfit_mandatory_projection_raises(deployment_file: Path) -> None:

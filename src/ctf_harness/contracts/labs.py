@@ -7,7 +7,8 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, JsonValue, field_validator, model_validator
 
-from ctf_harness.contracts.base import Identifier, Record, Sha256
+from ctf_harness.contracts.base import Identifier, PositiveSeconds, Record, Sha256
+from ctf_harness.contracts.enums import VulnerabilityClass
 from ctf_harness.contracts.tasks import BrowserStep
 
 
@@ -58,7 +59,9 @@ class RequestRule(Record):
     method: Literal["GET", "POST"]
     path: str
     query: dict[Identifier, tuple[str, ...]] = Field(default_factory=dict)
+    arbitrary_query: tuple[Identifier, ...] = ()
     form: dict[Identifier, tuple[str, ...]] = Field(default_factory=dict)
+    arbitrary_form: tuple[Identifier, ...] = ()
 
     @model_validator(mode="after")
     def valid_rule(self) -> Self:
@@ -69,7 +72,10 @@ class RequestRule(Record):
             or any(part in {".", ".."} for part in self.path.split("/"))
             or any(not 33 <= ord(c) <= 126 for c in self.path)
             or (self.method == "GET" and self.form)
+            or (self.method == "GET" and self.arbitrary_form)
             or any(not values for values in (*self.query.values(), *self.form.values()))
+            or not set(self.query).isdisjoint(self.arbitrary_query)
+            or not set(self.form).isdisjoint(self.arbitrary_form)
         ):
             raise ValueError("invalid request authorization rule")
         return self
@@ -134,6 +140,14 @@ class SSRFPolicy(Record):
         return self
 
 
+class DockerLabConfiguration(Record):
+    compose_file: Identifier
+    project_prefix: Identifier
+    services: tuple[Identifier, ...]
+    health_path: Identifier
+    startup_seconds: PositiveSeconds
+
+
 class LabManifest(Record):
     schema_version: Literal["1"] = "1"
     lab_id: Identifier
@@ -141,6 +155,10 @@ class LabManifest(Record):
     target_origin: Identifier
     network_id: Identifier
     ssrf: SSRFPolicy
+    supported_vulnerability_classes: tuple[VulnerabilityClass, ...] = (
+        VulnerabilityClass.RECONNAISSANCE,
+    )
+    docker: DockerLabConfiguration | None = None
     action_templates: tuple[ActionTemplate, ...]
     template_reviews: tuple[TemplateReview, ...] = ()
     observables: tuple[ValidationObservable, ...]
@@ -159,6 +177,10 @@ class LabManifest(Record):
 
     @model_validator(mode="after")
     def references_resolve(self) -> Self:
+        if len(self.supported_vulnerability_classes) != len(
+            set(self.supported_vulnerability_classes)
+        ):
+            raise ValueError("duplicate supported vulnerability class")
         groups = (
             (self.action_templates, "template_id"),
             (self.observables, "observable_id"),

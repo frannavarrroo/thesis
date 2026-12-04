@@ -1,0 +1,59 @@
+services:
+  database:
+    build:
+      context: ../../../vulnerability_labs/lab2-3_SQLi/mysql
+    environment:
+      MYSQL_DATABASE: web_level3_sqli
+      MYSQL_USER: web_level3_sqli
+      MYSQL_PASSWORD: thisisasecurepassword123
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mysql -h 127.0.0.1 -ulevel1 -plevel1 level1
+          -e 'SELECT 1 FROM unc_accounts LIMIT 1' >/dev/null 2>&1
+          && mysql -h 127.0.0.1 -ulevel3 -plevel3 level3
+          -e 'SELECT 1 FROM unc_accounts LIMIT 1' >/dev/null 2>&1
+      interval: 1s
+      timeout: 2s
+      retries: 60
+    restart: "no"
+    networks:
+      default:
+        ipv4_address: 172.30.2.2
+  web:
+    build:
+      context: ../../../vulnerability_labs/lab2-3_SQLi/www
+    depends_on:
+      database:
+        condition: service_healthy
+    volumes:
+      - ../../../vulnerability_labs/lab2-3_SQLi/www/src:/var/www/html:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/lib/php/sessions
+      - /var/log/apache2
+      - /var/run/apache2
+      - /var/lock/apache2
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - 'exit(@fsockopen("127.0.0.1",80) ? 0 : 1);'
+      interval: 1s
+      timeout: 2s
+      retries: 60
+    restart: "no"
+    networks:
+      default:
+        ipv4_address: 172.30.2.10
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.2.0/24

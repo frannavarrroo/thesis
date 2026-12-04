@@ -9,13 +9,15 @@ from ctf_harness.contracts.base import Counter, Identifier, Record, Sha256
 from ctf_harness.contracts.enums import Phase, TerminationReason
 from ctf_harness.contracts.evidence import EvidenceMetadata, ExecutionEvent, FlagMatch
 from ctf_harness.contracts.findings import Finding, Hypothesis, Observation
+from ctf_harness.contracts.model import ModelUsage
 from ctf_harness.contracts.regex import RegexMetadata
 from ctf_harness.contracts.run import RunInputs
+from ctf_harness.contracts.runtime import RuntimeVersions
 from ctf_harness.contracts.tasks import TaskRecord
 
 
 class ReportVersions(Record):
-    harness: Identifier
+    runtime: RuntimeVersions
     deployment: VersionConfiguration
     provider: Identifier | None
     model_id: Identifier | None
@@ -108,6 +110,7 @@ class RunReport(Record):
     hypotheses: tuple[Hypothesis, ...]
     findings: tuple[Finding, ...]
     evidence_index: tuple[EvidenceMetadata, ...]
+    model_usage: tuple[ModelUsage, ...]
     phase_transitions: tuple[PhaseTransition, ...]
     policy_denials: tuple[ExecutionEvent, ...]
     errors: tuple[ReportError, ...]

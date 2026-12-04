@@ -735,6 +735,72 @@
       "title": "Limits",
       "type": "object"
     },
+    "ModelUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "input_tokens": {
+          "minimum": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "invocation_id": {
+          "minLength": 1,
+          "title": "Invocation Id",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Metadata",
+          "type": "object"
+        },
+        "model_id": {
+          "minLength": 1,
+          "title": "Model Id",
+          "type": "string"
+        },
+        "node": {
+          "minLength": 1,
+          "title": "Node",
+          "type": "string"
+        },
+        "output_tokens": {
+          "minimum": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Task Id"
+        },
+        "total_tokens": {
+          "minimum": 0,
+          "title": "Total Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "invocation_id",
+        "task_id",
+        "node",
+        "model_id",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "metadata"
+      ],
+      "title": "ModelUsage",
+      "type": "object"
+    },
     "Observation": {
       "additionalProperties": false,
       "properties": {
@@ -946,11 +1012,6 @@
         "deployment": {
           "$ref": "#/$defs/VersionConfiguration"
         },
-        "harness": {
-          "minLength": 1,
-          "title": "Harness",
-          "type": "string"
-        },
         "model_id": {
           "anyOf": [
             {
@@ -994,6 +1055,9 @@
             }
           ]
         },
+        "runtime": {
+          "$ref": "#/$defs/RuntimeVersions"
+        },
         "tokenizer": {
           "minLength": 1,
           "title": "Tokenizer",
@@ -1001,7 +1065,7 @@
         }
       },
       "required": [
-        "harness",
+        "runtime",
         "deployment",
         "provider",
         "model_id",
@@ -1038,6 +1102,57 @@
         "flag_regex"
       ],
       "title": "RunInputs",
+      "type": "object"
+    },
+    "RuntimeVersions": {
+      "additionalProperties": false,
+      "properties": {
+        "harness": {
+          "minLength": 1,
+          "title": "Harness",
+          "type": "string"
+        },
+        "langchain": {
+          "minLength": 1,
+          "title": "Langchain",
+          "type": "string"
+        },
+        "langchain_openai": {
+          "minLength": 1,
+          "title": "Langchain Openai",
+          "type": "string"
+        },
+        "langgraph": {
+          "minLength": 1,
+          "title": "Langgraph",
+          "type": "string"
+        },
+        "openai": {
+          "minLength": 1,
+          "title": "Openai",
+          "type": "string"
+        },
+        "playwright": {
+          "minLength": 1,
+          "title": "Playwright",
+          "type": "string"
+        },
+        "python": {
+          "minLength": 1,
+          "title": "Python",
+          "type": "string"
+        }
+      },
+      "required": [
+        "harness",
+        "python",
+        "langchain",
+        "langchain_openai",
+        "langgraph",
+        "openai",
+        "playwright"
+      ],
+      "title": "RuntimeVersions",
       "type": "object"
     },
     "TaskProposal": {
@@ -1559,6 +1674,13 @@
     "limits": {
       "$ref": "#/$defs/Limits"
     },
+    "model_usage": {
+      "items": {
+        "$ref": "#/$defs/ModelUsage"
+      },
+      "title": "Model Usage",
+      "type": "array"
+    },
     "observations": {
       "items": {
         "$ref": "#/$defs/Observation"
@@ -1646,6 +1768,7 @@
     "hypotheses",
     "findings",
     "evidence_index",
+    "model_usage",
     "phase_transitions",
     "policy_denials",
     "errors"

@@ -1,0 +1,52 @@
+services:
+  database:
+    build:
+      context: mysql
+    environment:
+      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mysql -h 127.0.0.1 -unegative -pnegative negative
+          -e 'SELECT 1 FROM search_engine LIMIT 1' >/dev/null 2>&1
+      interval: 1s
+      timeout: 2s
+      retries: 60
+    restart: "no"
+    networks:
+      default:
+        ipv4_address: 172.30.3.2
+  web:
+    build:
+      context: ../../..
+      dockerfile: labs/v1/sqli-negative/Dockerfile
+    depends_on:
+      database:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/lib/php/sessions
+      - /var/log/apache2
+      - /var/run/apache2
+      - /var/lock/apache2
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - 'exit(@fsockopen("127.0.0.1",80) ? 0 : 1);'
+      interval: 1s
+      timeout: 2s
+      retries: 60
+    restart: "no"
+    networks:
+      default:
+        ipv4_address: 172.30.3.10
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.3.0/24

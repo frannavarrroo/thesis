@@ -15,6 +15,7 @@ from ctf_harness.contracts.enums import TerminationReason
 from ctf_harness.contracts.run import RunInputs
 from ctf_harness.preflight import PreflightError, preflight_run
 from ctf_harness.runtime import MockRunExecutor, RunExecutor
+from ctf_harness.streaming import write_json_line
 
 
 def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = None) -> int:
@@ -28,6 +29,11 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
     run.add_argument("--target-url", required=True)
     run.add_argument("--max-iterations", required=True, type=int)
     run.add_argument("--flag-regex", required=True)
+    run.add_argument(
+        "--debug-stream",
+        action="store_true",
+        help="write JSON Lines node and model events to stderr",
+    )
     args = parser.parse_args(argv)
     try:
         inputs = (
@@ -39,7 +45,8 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
             if args.command == "run"
             else None
         )
-        result = inspect_configuration(configuration_path())
+        deployment_path = configuration_path()
+        result = inspect_configuration(deployment_path)
         state = preflight_run(uuid4().hex, inputs, result) if inputs is not None else None
     except PreflightError as error:
         print(f"Input validation error: {error}", file=sys.stderr)
@@ -56,8 +63,23 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
         return 2
     if state is not None:
         try:
+            selected = executor
+            if selected is None:
+                from ctf_harness.live_runtime import LiveRunExecutor
+
+                selected = (
+                    LiveRunExecutor(
+                        inspection=result,
+                        deployment_file=deployment_path,
+                    )
+                    if result.live_execution_available
+                    else MockRunExecutor()
+                )
             outcome = asyncio.run(
-                (executor if executor is not None else MockRunExecutor()).execute(state)
+                selected.execute(
+                    state,
+                    event_sink=write_json_line if args.debug_stream else None,
+                )
             )
         except Exception:
             # Adapter exceptions can contain secrets. Never echo their text.

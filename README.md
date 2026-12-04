@@ -4,12 +4,12 @@ A Python research project for a master's thesis on autonomous agents in isolated
 CTF laboratories. The specification is [requirements-revised.md](requirements-revised.md).
 
 The package includes typed contracts, local configuration inspection, input preflight,
-and a sequential LangGraph executor with offline model doubles and explicitly injected
-HTTP/Playwright transports. Target-origin/method enforcement is verified with real
-loopback servers and Chromium. Provider adapters remain deferred. Tool captures can be
-committed to an injected evidence store before graph guards run; live runs export
-content-addressed evidence with JSON and Markdown reports. The noninteractive `run`
-command uses an explicit mock by default that reports live execution as unavailable.
+a sequential LangGraph executor, an OpenAI-compatible LangChain model adapter, and
+explicit HTTP/Playwright transports. Tool captures are committed to an evidence store
+before graph guards run; live runs export content-addressed evidence with JSON and
+Markdown reports. The first live profile manages three reviewed Docker SQLi
+challenges plus a parameterized negative control. SSRF and known-component
+vulnerability execution remain intentionally unsupported.
 
 ## Development setup
 
@@ -57,11 +57,16 @@ code 2. Inspection reads local files only; it does not create artifact directori
 launch a browser, contact a model, or test the target. A successful check does not
 certify the lab's network isolation or its read-only operations.
 
-The example has no provider/model, a pinned UTF-8 byte-ceiling tokenizer and
-drop-oldest trimming algorithm, no enabled actions, an empty component catalogue,
-and SSRF unavailable. `live_execution_available` is always false in this milestone,
-even if model settings are supplied. Procedure descriptions and arbitrary parameter
-constraints are declarative contracts, not executable enforcement rules.
+The default example has no provider/model and therefore selects the mock runtime.
+`config/deployment.live.example.toml` selects the reviewed Docker SQLi labs and the
+OpenAI-compatible adapter. Set a model ID supported by your provider and export only
+the environment variable named by `credential_reference`. `live_execution_available`
+means the local configuration is structurally complete; Docker access and credential
+validity are checked when execution starts.
+
+Procedure descriptions are documentation, while enabled request rules and templates
+are executable policy. SSRF remains unavailable for every registered lab, so SSRF
+proposals are rejected rather than dispatched.
 
 Credentials belong in runtime secret resources. Configuration stores only an opaque
 `credential_reference`. Do not place secrets in parameters, prompts, examples, or
@@ -69,7 +74,7 @@ committed files. The checker rejects common credential parameter names; this is 
 a universal secret detector. Inspection output includes configuration, so treat it
 accordingly.
 
-## Run interface (mock runtime)
+## Run interface
 
 After installing deployment configuration, supply exactly these three run inputs:
 
@@ -102,18 +107,76 @@ or target call. Python execution callers should use
 `preflight_run(run_id, inputs, inspection)` before handing state to an executor;
 `RunInputs` and `initial_state` alone do not provide bounded regex validation.
 
-The default executor makes no model or target calls. It emits a versioned JSON
-terminal outcome labeled `execution_mode: "mock"`, with `status: "finished"`,
-`termination_reason: "fatal_error"`, `diagnostic_code: "runtime_not_implemented"`,
-and zero iteration/request counters. This mock outcome has no terminal report and is
-not evidence of a lab solve. No artifact directory is created.
+Configuration selects the executor. An unconfigured example uses the mock runtime,
+which makes no model or target calls and emits `runtime_not_implemented`. A complete
+live configuration starts the matching registered Docker lab, waits for its reviewed
+database schema and web health checks, runs the agent graph, persists the report, and
+removes the Compose project even when the run fails.
+
+For a live SQLi run:
+
+```sh
+export OPENAI_API_KEY='...'
+CTF_HARNESS_CONFIG=config/deployment.live.example.toml .venv/bin/ctf-harness run \
+  --target-url http://172.30.2.10/level1.php \
+  --max-iterations 30 \
+  --flag-regex 'FAMAF\{[^}]+\}'
+```
+
+Add `--debug-stream` to see LangGraph node and model activity as JSON Lines on
+stderr:
+
+```sh
+CTF_HARNESS_CONFIG=config/deployment.live.example.toml .venv/bin/ctf-harness run \
+  --target-url http://172.30.2.10/level1.php \
+  --max-iterations 30 \
+  --flag-regex 'FAMAF\{[^}]+\}' \
+  --debug-stream 2>debug-events.jsonl
+```
+
+The stream includes node start/end summaries, routing decisions, complete model
+request messages, complete model responses, tool specifications/results, and
+sanitized node/model errors. Model output is emitted per completed response, not
+token-by-token. The final outcome JSON remains on stdout, so existing scripts can
+continue to parse it while debug events are written to stderr. Debug events are
+non-authoritative: a closed or failing stream does not change the run outcome or
+report. They may contain bounded target-derived text already present in model
+prompts, so treat stream files as sensitive local diagnostics.
+
+The reviewed origins are fixed bridge addresses so preflight can bind the target
+before Docker starts:
+
+| Lab | Origin | Compose network |
+| --- | --- | --- |
+| HMS admin login | `http://172.30.1.10` | `172.30.1.0/24` |
+| Search levels 1 and 3 | `http://172.30.2.10` | `172.30.2.0/24` |
+| Parameterized control | `http://172.30.3.10` | `172.30.3.0/24` |
+
+The runner requires Docker Compose v2, permission to use the Docker socket, and
+network access to the configured model endpoint. Database health checks require the
+actual challenge tables, not only a running MySQL process. The web containers run
+read-only with temporary writable system paths.
 
 Exit codes are `2` for argument/input/configuration errors, `1` for unavailable
-execution, executor failures, or fatal/invalid/policy outcomes, and `0` for normal
-completion from an injected executor. Executor exceptions produce a sanitized
-local diagnostic. Library callers can inject a `RunExecutor` with
-`main(arguments, executor=executor)`; the CLI uses `MockRunExecutor` by default.
-Live-model and registered-lab acceptance remain pending.
+execution, report/evidence persistence failures, or fatal/invalid/policy outcomes,
+and `0` for another terminal result, including task exhaustion without a flag.
+Executor exceptions produce a sanitized local diagnostic without echoing provider
+errors that may contain credentials. Library callers can still inject a
+`RunExecutor` with `main(arguments, executor=executor)`.
+
+Run the complete release gate with a valid credential:
+
+```sh
+sh scripts/check-live-v1.sh
+```
+
+This runs lint/type/offline tests, the full integration suite, the frozen live
+evaluation protocol, and requirement traceability export. Evaluation runs are
+recorded under `artifacts/evaluation/live-sqli-v1/`; the reconciled summary is
+written to `evaluations/v1/results.json`. A failed model solve remains in the result
+set rather than selecting only successful runs. After preserving the per-run files,
+`scripts/run-evaluation.py --recompute-only` rebuilds that summary without starting
+the model or Docker.
 
 ## Offline graph execution
 
@@ -235,8 +298,8 @@ immutable while aborted resources close, even if the run deadline passes then.
 
 These guarantees are tested with instrumented offline adapters, including hanging
 calls, overlapping browser subrequests, redirects, stalled cancellation, and a
-separate interpreter shutdown test. Live transport enforcement remains deferred.
-The scripted matcher never executes a regex.
+separate interpreter shutdown test. The scoped HTTP and Chromium integration suite
+also exercises live dispatch budgets and teardown against local fixtures.
 Timing assertions allow scheduler overhead; this is not a hard real-time runtime.
 
 ## Scoped HTTP and browser transports (SC-01)
@@ -244,8 +307,8 @@ Timing assertions allow scheduler overhead; this is not a hard real-time runtime
 `ScopedTool(ScopedHTTPTransport(target_origin), browser_action_limit=10)` implements
 `ToolPort` for explicitly authorized fixtures. Pass it to `GraphRunExecutor` with
 `execution_mode="live"`, the normal model ports, an evidence store, and an async
-matcher. This mode labels target transport use; it does not claim a live provider
-model. CLI defaults and `check-config` availability declarations remain unchanged.
+matcher. `LiveRunExecutor` wires these components to the configured LangChain model
+and Docker lab lifecycle. `check-config` does not contact Docker or the provider.
 
 The dispatch gate rejects methods other than GET/POST and origins differing in
 scheme, normalized hostname, or effective port. It rejects credentials and ambiguous
@@ -274,7 +337,8 @@ HTTP and browser tasks use that run-scoped jar, including browser-to-HTTP and
 HTTP-to-browser cookie synchronization. Cookie values stay outside serialized state
 and prompts. The live graph requires an enabled SC-04 template for each tool action.
 SC-05 covers independent verification of side effects.
-Existing vulnerability labs and provider connections are not enabled automatically.
+Only wrappers registered in the committed manifests are started automatically.
+Original lab evidence and expected flags are never put in model configuration.
 
 Install the browser required by the locked Playwright package, then run acceptance:
 
@@ -327,10 +391,13 @@ deployment settings are prepared separately.
 
 Existing files under `vulnerability_labs/`, including the Selenium-based `solve.py`,
 are reference material independent of this package. Never import that solver: it
-initializes a browser at module scope. Existing labs have not been registered as
-approved fixtures or certified for SSRF containment/read-only operations.
+initializes a browser at module scope. The v1 Compose wrappers register three SQLi
+flows with explicit request templates and fixed network addresses. They do not
+certify arbitrary actions, SSRF, known-component exploitation, or labs outside the
+reviewed set.
 
 Generated artifacts will live under `artifacts/<run-id>/` and are ignored by Git.
 Expected flags and evaluation answers belong in evaluator-only fixtures, not model
-inputs. Hosted CI, live-model evaluation, lab resets, and complete live execution remain
-later milestones; SC-01 transport acceptance uses isolated synthetic fixtures.
+inputs. Docker fixture acceptance uses scripted model responses. A live-model
+evaluation requires a currently valid provider credential and is not inferred from
+offline or scripted tests.

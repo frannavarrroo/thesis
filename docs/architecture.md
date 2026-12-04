@@ -1,9 +1,11 @@
 # Architecture and ownership
 
 The package implements data contracts, configuration inspection, input preflight,
-and a sequential agent graph with offline models and scoped live HTTP/browser tools.
-The CLI default remains an unavailable-runtime mock. Provider adapters and complete
-live policy remain deferred.
+and a sequential agent graph with offline or OpenAI-compatible models and scoped
+HTTP/browser tools. The CLI selects an unavailable-runtime mock when model settings
+are incomplete and a Docker-managed live executor when they are complete. The first
+live profile supports reviewed SQLi fixtures; SSRF and known-component exploitation
+remain unsupported.
 
 ## Current modules
 
@@ -20,7 +22,11 @@ live policy remain deferred.
 | `capture` | Invocation-local dispatch gating, capture validation, persistence and grounded-match checks before guards. |
 | `scope` / `transports` | Origin/method policy, owned HTTP streams and a controlled Playwright relay. |
 | `supervisor` | Monotonic operation/run deadlines, shared request gate, immediate abort and bounded cancellation/cleanup. |
-| `runtime` | Injectable async `RunExecutor`, minimal terminal `RunOutcome`, and explicit unavailable-runtime mock. |
+| `providers` | LangChain-backed OpenAI-compatible model adapter with opaque environment credentials. |
+| `docker_lab` / `live_runtime` | Reviewed Compose lifecycle and config-driven live model/tool wiring. |
+| `sqli_assessment` | Deterministic reviewed-observable confirmation for SQLi findings. |
+| `streaming` | Versioned, non-authoritative JSONL debug events and CLI sink types. |
+| `runtime` | Injectable async `RunExecutor`, terminal `RunOutcome`, report persistence, and explicit mock fallback. |
 
 Pydantic records reject unknown fields and freeze attributes. Collections use tuples
 where practical, but JSON input dictionaries remain mutable: these are not a sandbox
@@ -28,18 +34,17 @@ or an authorization boundary. The graph controller validates fresh snapshots
 and accepts only stage-specific outputs; `model_copy(update=...)` is not validated authorization.
 Schema acceptance establishes record shape, not whether evidence proves a claim.
 
-## Future runtime modules
+## Live runtime modules
 
-| Module boundary | Planned responsibility |
+| Module boundary | Responsibility |
 | --- | --- |
-| Controller extensions | Complete live policy signals; snapshot validation and offline async supervision exist. |
-| Planner/workers | LangChain-backed typed proposals and prepare/interpret stages. |
-| Transport/runtime extensions | Provider isolation, shared sessions and full policy; scoped HTTP/Playwright transport exists. |
-| Evidence | Persistent artifacts and live capture; injected in-memory capture commits exist. |
-| Validation | Evaluate registered observables against captured evidence. |
-| Reporting | Render committed state locally into JSON and Markdown, outside iteration budget. |
+| Model provider | `OpenAICompatibleModel` uses `ChatOpenAI`, JSON-object output, no retries, explicit timeouts/output limits, and runtime-only credentials. |
+| Lab lifecycle | `DockerLabManager` validates the manifest-selected Compose file, resets with `down -v`, starts with `--wait`, and cleans up in a `finally` path. |
+| Live graph | `LiveRunExecutor` binds the model to the planner/workers, one scoped tool, evidence store, and deterministic matcher. |
+| Validation | Reviewed SQLi observables confirm findings from grounded response evidence; unsupported classes are rejected. |
+| Reporting | Runtime versions, model usage, JSON/Markdown, and content-addressed evidence are persisted locally. |
 
-These extensions remain deferred beyond the offline graph. The interface placeholder `MockRunExecutor`
+SSRF enforcement and known-component execution remain deferred. The interface placeholder `MockRunExecutor`
 returns a terminal `fatal_error` with `runtime_not_implemented`, explicit mock mode,
 and zero model/target calls. It does not simulate a controller or successful solve.
 The CLI validates input/configuration contracts and calls `preflight_run` before
@@ -57,11 +62,11 @@ Timeout kills/reaps the worker and rejects the invocation, as do late completion
 invalid syntax, and worker failure. Diagnostics never include the pattern.
 OS process creation cannot always be interrupted; creation/cleanup can delay the
 return beyond the budget. Preflight does not match target response text.
-No provider SDK adapter has been selected. The `ModelPort` accepts a typed request
-and returns text plus usage; parsing/validating that text remains the controller's
-responsibility. The scripted double does not simulate a complete agent or enforce
-timeouts. Tools take one typed HTTP request or one browser-action sequence and return
-evidence references. Port methods do not themselves implement dispatch or policy.
+The configured provider adapter accepts a typed request and returns text plus usage;
+parsing and validating that text remains the controller's responsibility. The
+scripted double does not simulate a complete agent or enforce timeouts. Tools take
+one typed HTTP request or one browser-action sequence and return evidence references.
+Port methods do not themselves implement dispatch or policy.
 
 ## Offline graph ownership (AR-01)
 
@@ -85,9 +90,10 @@ The controller checks worker/tool kind, task IDs and tool invocation IDs. Reject
 outputs select `invalid_output`; adapter exceptions and tool error results select
 `fatal_error`. Guards select available signals in AR-05 order, including the iteration
 budget before task exhaustion, and preserve the chosen reason. Request counts and
-flag captures now come from the commit path below; trusted timeout signals are
-supported. Async deadlines and dispatch reservations are supervised; live policy
-signals remain deferred. The graph
+flag captures come from the commit path below; trusted timeout signals are
+supported. Async deadlines and dispatch reservations are supervised. Unsupported
+vulnerability classes are rejected before dispatch, while SSRF remains unavailable.
+The graph
 recursion limit is derived from the iteration budget with room for guards/report.
 
 Tasks progress from planned through prepared/executing to completed; report closes
@@ -98,8 +104,30 @@ Local report/termination events occur once, outside the iteration budget, after
 closing the tool. Cleanup is attempted exactly once even if execution fails; a
 cleanup exception propagates as a sanitized failure, without claiming completion.
 `ScriptedTool` performs no target traffic and does not capture evidence. Graph
-outcomes default to mock (explicit scoped-transport injection may select live), and ambient tracing/callbacks are disabled. Live transports may be explicitly injected for authorized fixtures. The live graph enforces action templates. Full capability
-isolation remains pending.
+outcomes identify mock or live execution, and ambient tracing/callbacks are disabled.
+The live graph enforces action templates before dispatch. Full isolation for
+unregistered capabilities remains outside the reviewed fixture boundary.
+
+## Debug event streaming
+
+`GraphRunExecutor.run` and `execute` accept an optional keyword-only
+`event_sink`. When present, node wrappers emit `node_start` and `node_end` events
+with a bounded state summary, routing emits a `route` event, and model stages emit
+complete `model_request` and `model_response` events. Failed nodes emit
+`node_error` with only a stable code and exception type. Provider failures use
+`model_error` and the existing sanitized provider codes.
+
+Node summaries contain phase/objective, active-task details, prepared tool
+specification, tool result, assessment, counters, evidence IDs, flag count,
+routing signal, and termination state. They exclude the complete configuration and
+serialized conversation. Model request events include all bounded system/user
+messages; model response events include complete content and usage metadata.
+
+The CLI's `--debug-stream` option serializes events as compact JSON Lines to stderr
+and flushes each event. Final outcome JSON remains exclusively on stdout. The sink
+is observational: exceptions while writing it disable further debug events but do
+not alter execution, reporting, or exit status. Events are not stored in `RunState`
+or report artifacts and no provider-token streaming is claimed.
 
 Prepared tasks commit canonical ST-08 context and action fingerprints. Planned tasks
 carry no canonical fingerprints. ST-09 deduplication and controlled retries use those
@@ -143,9 +171,9 @@ returned IDs never erase captures and select invalid output. If interpretation i
 skipped, report closes the task as interrupted, preserves captures and errors, and
 records the selected interruption reason. The minimal outcome includes task,
 evidence, request and match ledgers. Bytes remain in the injected `EvidenceStore`;
-`InMemoryEvidenceStore` is an offline, run-scoped double. Persistent files and full
-report rendering remain deferred. `ScriptedFlagMatcher` only returns configured
-matches; offline AR-06 acceptance does not establish full FL-01/02 acceptance.
+`InMemoryEvidenceStore` is an offline, run-scoped double. Live graph execution
+exports evidence and renders JSON/Markdown through RP-02. `ScriptedFlagMatcher` only
+returns configured matches; its tests do not establish regex-engine acceptance.
 
 ## Async supervision (AR-07)
 
@@ -197,8 +225,8 @@ before reserving a request unit. Admitted requests become existing GET/POST
 `RequestRecord` entries. Policy denials retain sanitized URL, method, source, owner
 IDs and reason. They latch across adapter exceptions, abort dispatch, and commit as
 `policy_denial` events before the guard selects `policy_violation`. Minimal outcomes
-retain these events. Mode defaults remain mock; explicit real-target construction
-sets the executor's mode to live without claiming live-provider integration.
+retain these events. The CLI selects live mode only from a complete local model
+configuration; injected graph execution can also select it explicitly for fixtures.
 
 `ScopedHTTPTransport` owns asyncio streams and parses HTTP/1.1 with h11. It generates
 origin-form request targets and authority/framing headers, requires TLS verification,
@@ -225,9 +253,11 @@ URL, relative-base resolution, or browser redirect metadata. Other local
 blank-document bootstrap is internal, not a dispatched target request. The browser
 worker runs under Bubblewrap with private user, network, PID and mount
 namespaces, a cleared environment, read-only runtime mounts and private scratch.
-The parent relay retains the scoped sockets. SC-02 live provider-route acceptance,
-SC-05 side-effect verification and provider-specific token accounting remain pending.
-This component does not certify read-only actions at a registered origin.
+The parent relay retains the scoped sockets. The OpenAI-compatible adapter uses a
+separate provider transport, while reviewed SQLi fixture traffic uses only the scoped
+tool. Provider-specific token accounting remains approximate because compatible
+endpoints may omit usage. This component does not certify arbitrary read-only actions
+outside the reviewed templates.
 
 Offline tests retain their socket restrictions. Explicit marked integration tests
 use loopback servers, an ephemeral TLS CA and the exact installed Playwright Chromium
@@ -268,9 +298,9 @@ recursion limit is separate from the explicitly defined node-start counter.
   resources stay outside serialized state. Opaque references connect runtime
   resources to task context without exposing credentials to prompts.
 
-The graph enforces its own one-task lifecycle, legal routing and iteration budget.
-Deduplication, claim support, and real regex matching remain deferred. Schema
-validation alone does not establish those properties.
+The graph enforces its own one-task lifecycle, legal routing, iteration budget,
+deduplication, evidence grounding, and real regex matching. Schema validation alone
+does not establish those properties; their dedicated deterministic paths do.
 
 ## Manifest semantics
 
@@ -295,10 +325,11 @@ authorize requests in this milestone. Expected flags are evaluator-only data.
 The live graph pins the inspected lab’s templates in run configuration. It requires
 an enabled template with the task’s exact ID and revision before calling a tool.
 Request rules use exact paths and methods. Each listed query or form field is
-required once and must equal one of its listed values. A rule with empty maps
-allows no parameters. Browser actions must match the approved step sequence
-exactly, including selector and value. Any redirect or browser subrequest must
-match a request rule in the same template.
+required once and must equal one of its listed values. A reviewed rule may instead
+name an arbitrary query or form parameter whose value is bounded and rejected when
+it contains control separators. A rule with no parameter declarations allows no
+parameters. Browser actions must match the approved step sequence exactly. Any
+redirect or browser subrequest must match a request rule in the same template.
 
 Enabled templates require typed `request_rules`. Use `browser_sequence` for browser
 authorization. Legacy `parameter_constraints` and `browser_steps` remain descriptive.
@@ -395,17 +426,23 @@ observations and task assessment together. The assessment explanation stays
 separate from the observation ledger.
 
 The passive observable helper checks complete retained text against the exact
-expectation and evidence kind in the inspected lab. It also checks that the
-recorded tool result came from a task using a template listed by the procedure.
-The helper returns a match decision for the cited capture. Vulnerability
-confirmation remains outside this path.
+expectation and evidence kind in the inspected lab. Reviewed SQLi confirmation also
+checks that the grounded match came from a task using a template listed by the
+validation procedure and creates an append-only confirmed finding. This is limited
+to fixed observables supplied by the evaluator-side manifest; it is not a general
+vulnerability oracle.
 
 ## Planner prompt projection and budgeting (ST-04/ST-05)
 
 `project_planner_prompt` builds a fresh typed view for each planner invocation.
 Trusted context contains only the registered origin/lab identity, fixed method and
-read-only policy, enabled action templates, immutable limits, current counters,
-phase, and objective. Untrusted data contains any active task/result, the latest
+read-only policy, the complete requested target URL, enabled action templates,
+immutable limits, current counters, phase, and objective. The planner is instructed
+to use the requested target path for initial reconnaissance, then select any enabled
+template justified by prior evidence. It receives the user-supplied flag regex as a
+controller-owned success condition; expected flags remain evaluator-only. A
+successful reconnaissance task is explicitly not run completion.
+Untrusted data contains any active task/result, the latest
 worker result, a catalogue of prior action fingerprints and outcomes, evidence-linked
 observations/hypotheses/findings, and planner conversation.
 
@@ -430,17 +467,30 @@ terminates as `fatal_error`, and does not call the model.
 
 Worker prepare and interpret calls each receive exactly one static system message and
 one user projection, with no planner or worker conversation history. Trusted context
-contains the assigned worker, origin/lab scope, `session:{run_id}` identifier, origin
-and read-only policy, template permission, full limits, and remaining iteration/request
-counts. A matching enabled manifest template includes its definition; otherwise the
-permission record remains explicit with `permitted: false`.
+contains the assigned worker, origin/lab scope, complete requested target URL,
+`session:{run_id}` identifier, origin and read-only policy, template permission, full
+limits, and remaining iteration/request counts. A matching enabled manifest template
+includes its definition; otherwise the permission record remains explicit with
+`permitted: false`.
 
 Untrusted data contains only a minimal active-task view and observations linked to the
 task's evidence dependencies, ordered newest-first by creation iteration and ID.
-Interpretation additionally contains the recorded tool result; preparation omits that
-field. Worker observations use the same byte-ceiling budget and are omitted oldest-first
-with a count. If mandatory worker data cannot fit, the graph records `context_overflow`,
-terminates as `fatal_error`, and makes no worker model call.
+Interpretation additionally contains the recorded tool result plus bounded decoded
+response/DOM excerpts from that task's evidence. Evidence prefixes are trimmed to fit
+the same byte ceiling and marked when shortened or omitted. Each excerpt also reports
+full and displayed character counts plus a bounded deterministic HTML outline of
+titles, headings, forms, inputs, and links with exact character offsets. The worker
+is instructed to prefer relevant outline spans over meta, CSS, and script boilerplate.
+Preparation omits all tool-result and evidence fields. If mandatory worker data
+cannot fit, the graph records `context_overflow`, terminates as `fatal_error`, and
+makes no worker model call. The prepare contract requires every task input to be
+serialized into the
+template's query or form location, including empty values such as `q=`. The
+interpretation contract requests no observation spans unless a nonempty
+`0 <= start < end` excerpt is supported; a supplied zero-length span is treated as
+no observation rather than invalidating the task. If a nonempty span omits
+`evidence_id` and the current task has exactly one textual evidence item, the
+controller binds the span to that item; ambiguous spans remain invalid.
 
 ## Shared run sessions (ST-07)
 
@@ -512,6 +562,9 @@ directory: `runs/<sha256(run_id)>/report.json`, `report.md`, and content-address
 `evidence/<sha256>` files. Evidence bytes are verified before writing and identical
 content files are reused. JSON is written last, so a complete JSON report implies its
 Markdown and evidence dependencies were persisted.
+
+The artifact root and every run/evidence subdirectory are enforced as owner-only
+`0700`; report, evidence, rejected-output, and evaluation files are `0600`.
 
 JSON and Markdown derive from the same RP-01 object. Markdown states flag status,
 confirmed findings, and incomplete/inconclusive status, and explicitly avoids treating

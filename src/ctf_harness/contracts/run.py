@@ -6,7 +6,13 @@ from pydantic import Field, field_validator, model_validator
 
 from ctf_harness.config import DeploymentConfiguration, FileIdentity, InspectionResult
 from ctf_harness.contracts.base import Counter, Identifier, PositiveInt, Record, Sha256
-from ctf_harness.contracts.enums import Phase, RunStatus, TaskStatus, TerminationReason
+from ctf_harness.contracts.enums import (
+    Phase,
+    RunStatus,
+    TaskStatus,
+    TerminationReason,
+    VulnerabilityClass,
+)
 from ctf_harness.contracts.evidence import (
     EvidenceMetadata,
     ExecutionEvent,
@@ -15,8 +21,15 @@ from ctf_harness.contracts.evidence import (
     RequestRecord,
 )
 from ctf_harness.contracts.findings import Finding, Hypothesis, Observation
-from ctf_harness.contracts.labs import ActionTemplate, normalize_origin
+from ctf_harness.contracts.labs import (
+    ActionTemplate,
+    ValidationObservable,
+    ValidationProcedure,
+    normalize_origin,
+)
+from ctf_harness.contracts.model import ModelUsage
 from ctf_harness.contracts.regex import RegexMetadata
+from ctf_harness.contracts.runtime import RuntimeVersions
 from ctf_harness.contracts.tasks import TaskRecord, WorkerResult
 
 
@@ -40,6 +53,11 @@ class RunConfiguration(Record):
     lab_id: Identifier
     lab_revision: Identifier
     action_templates: tuple[ActionTemplate, ...] = ()
+    validation_procedures: tuple[ValidationProcedure, ...] = ()
+    observables: tuple[ValidationObservable, ...] = ()
+    supported_vulnerability_classes: tuple[VulnerabilityClass, ...] = (
+        VulnerabilityClass.RECONNAISSANCE,
+    )
 
 
 class RunState(Record):
@@ -47,6 +65,7 @@ class RunState(Record):
     run_id: Identifier
     config: RunConfiguration
     regex_metadata: RegexMetadata | None = None
+    runtime_versions: RuntimeVersions | None = None
     phase: Phase = Phase.RECONNAISSANCE
     objective: Identifier | None = None
     active_task_id: Identifier | None = None
@@ -57,6 +76,7 @@ class RunState(Record):
     findings: tuple[Finding, ...] = ()
     evidence_index: tuple[EvidenceMetadata, ...] = ()
     messages: tuple[MessageRecord, ...] = ()
+    model_usage: tuple[ModelUsage, ...] = ()
     iterations_used: Counter = 0
     request_records: tuple[RequestRecord, ...] = ()
     requests_started: Counter = 0
@@ -80,6 +100,7 @@ class RunState(Record):
             ({item.hypothesis_id for item in self.hypotheses}, self.hypotheses),
             ({item.finding_id for item in self.findings}, self.findings),
             ({item.message_id for item in self.messages}, self.messages),
+            ({item.invocation_id for item in self.model_usage}, self.model_usage),
             ({item.event_id for item in self.execution_events}, self.execution_events),
             ({item.request_id for item in self.request_records}, self.request_records),
         )
@@ -126,6 +147,11 @@ class RunState(Record):
         for message in self.messages:
             if invocations.get(message.invocation_id) != (message.task_id, message.node):
                 raise ValueError("unresolved message invocation")
+        for usage in self.model_usage:
+            if usage.task_id is not None and usage.task_id not in tasks:
+                raise ValueError("unresolved model usage task")
+            if invocations.get(usage.invocation_id) != (usage.task_id, usage.node):
+                raise ValueError("unresolved model usage invocation")
 
         prior: set[str] = set()
         for task in self.tasks:
@@ -248,6 +274,8 @@ def validate_transition(before: RunState, after: RunState) -> None:
         raise ValueError("termination reason is immutable")
     if before.regex_metadata is not None and after.regex_metadata != before.regex_metadata:
         raise ValueError("regex metadata is immutable")
+    if before.runtime_versions is not None and after.runtime_versions != before.runtime_versions:
+        raise ValueError("runtime versions are immutable")
     for name in ("evidence_index", "observations", "execution_events"):
         previous = getattr(before, name)
         if getattr(after, name)[: len(previous)] != previous:
@@ -367,5 +395,8 @@ def initial_state(run_id: str, inputs: RunInputs, inspection: InspectionResult) 
         lab_id=lab.lab_id,
         lab_revision=lab.revision,
         action_templates=lab.action_templates,
+        validation_procedures=lab.validation_procedures,
+        observables=lab.observables,
+        supported_vulnerability_classes=lab.supported_vulnerability_classes,
     )
     return RunState(run_id=run_id, config=config)

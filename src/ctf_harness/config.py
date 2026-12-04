@@ -34,9 +34,11 @@ class Limits(Record):
 class ModelConfiguration(Record):
     provider: Identifier | None = None
     model_id: Identifier | None = None
+    base_url: Identifier | None = None
     mutable_alias: bool = False
     tokenizer: Literal["utf8-byte-ceiling-v1"]
     truncation_algorithm: Literal["drop-oldest-items-v1"]
+    structured_output: Literal["json_object", "prompt_only"] = "prompt_only"
     parameters: dict[str, JsonValue]
     credential_reference: Identifier | None = None
 
@@ -95,7 +97,7 @@ class InspectionResult(Record):
     files: tuple[FileIdentity, ...]
     labs: tuple[LabManifest, ...]
     catalogue: ComponentCatalogue
-    live_execution_available: Literal[False] = False
+    live_execution_available: bool = False
     notices: tuple[str, ...]
 
     @property
@@ -136,10 +138,15 @@ def inspect_configuration(path: Path) -> InspectionResult:
 
     config = DeploymentConfiguration.model_validate(tomllib.loads(read(path).decode("utf-8")))
     base = path.resolve().parent
-    labs = tuple(
-        LabManifest.model_validate_json(read(base / reference))
-        for reference in config.lab_manifests
-    )
+    labs_list: list[LabManifest] = []
+    for reference in config.lab_manifests:
+        manifest_path = (base / reference).resolve()
+        lab = LabManifest.model_validate_json(read(manifest_path))
+        if lab.docker is not None:
+            compose_path = (manifest_path.parent / lab.docker.compose_file).resolve()
+            read(compose_path)
+        labs_list.append(lab)
+    labs = tuple(labs_list)
     origins = [lab.target_origin for lab in labs]
     ids = [lab.lab_id for lab in labs]
     if len(set(ids)) != len(ids) or len(set(origins)) != len(origins):
@@ -147,17 +154,25 @@ def inspect_configuration(path: Path) -> InspectionResult:
     catalogue = ComponentCatalogue.model_validate_json(read(base / config.component_catalogue))
     by_id = {lab.lab_id: lab for lab in labs}
     for entry in catalogue.entries:
-        lab = by_id.get(entry.lab_id)
-        if lab is None or entry.validation_procedure_id not in {
-            item.procedure_id for item in lab.validation_procedures
+        component_lab = by_id.get(entry.lab_id)
+        if component_lab is None or entry.validation_procedure_id not in {
+            item.procedure_id for item in component_lab.validation_procedures
         }:
             raise ValueError(f"unresolved validation reference for component {entry.component_id}")
+    live = bool(
+        config.model.provider
+        and config.model.model_id
+        and config.model.tokenizer
+        and config.model.credential_reference
+    )
     notices = [
         "Structural validation only: lab isolation, read-only behavior, "
         "and enforcement NOT verified.",
-        "Live execution unavailable: the run interface uses a mock executor; "
-        "no live run engine or provider adapter.",
     ]
+    if not live:
+        notices.append("Live execution unavailable: provider/model settings are incomplete.")
+    else:
+        notices.append("Live credentials and Docker access are checked only when execution starts.")
     if not (config.model.provider and config.model.model_id):
         notices.append("Provider and model execution are unconfigured.")
     for lab in labs:
@@ -169,4 +184,5 @@ def inspect_configuration(path: Path) -> InspectionResult:
         labs=labs,
         catalogue=catalogue,
         notices=tuple(notices),
+        live_execution_available=live,
     )

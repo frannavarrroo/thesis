@@ -10,6 +10,7 @@ from ctf_harness.config import inspect_configuration
 from ctf_harness.contracts.enums import TerminationReason
 from ctf_harness.contracts.run import RunState
 from ctf_harness.runtime import RunOutcome
+from ctf_harness.streaming import RunStreamSink, make_run_stream_event
 
 
 def test_checker_outputs_inspection(
@@ -81,7 +82,9 @@ class RecordingExecutor:
         self.states: list[RunState] = []
         self.fail = fail
 
-    async def execute(self, state: RunState) -> RunOutcome:
+    async def execute(
+        self, state: RunState, *, event_sink: RunStreamSink | None = None
+    ) -> RunOutcome:
         self.states.append(state)
         if self.fail:
             raise RuntimeError("PRIVATE")
@@ -94,6 +97,25 @@ class RecordingExecutor:
             requests_started=0,
             execution_mode="mock",
         )
+
+
+class StreamingExecutor(RecordingExecutor):
+    async def execute(
+        self, state: RunState, *, event_sink: RunStreamSink | None = None
+    ) -> RunOutcome:
+        if event_sink is not None:
+            event_sink(
+                make_run_stream_event(
+                    sequence=1,
+                    event_type="node_start",
+                    run_id=state.run_id,
+                    node="planner",
+                    iteration=0,
+                    invocation_id=None,
+                    payload={"phase": "reconnaissance"},
+                )
+            )
+        return await super().execute(state, event_sink=event_sink)
 
 
 def run_arguments(target: str = "http://example.invalid:8080") -> list[str]:
@@ -133,6 +155,23 @@ def test_run_registered_labs_without_input(
         assert outcome["status"] == "finished"
         assert outcome["termination_reason"] == "task_exhausted"
     assert len(executor.states) == len(inspect_configuration(deployment_file).labs)
+
+
+def test_debug_stream_writes_json_lines_to_stderr(
+    deployment_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
+    assert main(run_arguments() + ["--debug-stream"], executor=StreamingExecutor()) == 0
+    captured = capsys.readouterr()
+    outcome = json.loads(captured.out)
+    assert outcome["status"] == "finished"
+    events = [json.loads(line) for line in captured.err.splitlines()]
+    assert len(events) == 1
+    assert events[0]["event_type"] == "node_start"
+    assert events[0]["node"] == "planner"
+    assert events[0]["payload"] == {"phase": "reconnaissance"}
 
 
 @pytest.mark.parametrize(

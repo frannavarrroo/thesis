@@ -8,7 +8,11 @@ from ctf_harness.contracts.tasks import BrowserAction, ToolSpecification
 from ctf_harness.scope import PolicyViolation, scoped_url
 
 
-def _allowed(encoded: str, rules: dict[str, tuple[str, ...]]) -> bool:
+def _allowed(
+    encoded: str,
+    rules: dict[str, tuple[str, ...]],
+    arbitrary: tuple[str, ...],
+) -> bool:
     if re.search(r"%(?![0-9a-fA-F]{2})|[;\x00-\x20\x7f-\uffff]", encoded):
         return False
     try:
@@ -17,14 +21,27 @@ def _allowed(encoded: str, rules: dict[str, tuple[str, ...]]) -> bool:
             strict_parsing=True,
             keep_blank_values=True,
             errors="strict",
-            max_num_fields=len(rules),
+            max_num_fields=len(rules) + len(arbitrary),
         )
     except ValueError:
         return False
-    return (
-        len(pairs) == len(rules)
-        and len(dict(pairs)) == len(pairs)
-        and all(value in rules.get(name, ()) for name, value in pairs)
+    names = {name for name, _ in pairs}
+    if (
+        len(pairs) != len(rules) + len(arbitrary)
+        or len(dict(pairs)) != len(pairs)
+        or names != set(rules) | set(arbitrary)
+    ):
+        return False
+    arbitrary_names = set(arbitrary)
+    return all(
+        (
+            value in rules[name]
+            if name in rules
+            else name in arbitrary_names
+            and len(value) <= 4096
+            and not any(char in value for char in "\x00\r\n")
+        )
+        for name, value in pairs
     )
 
 
@@ -49,8 +66,8 @@ def authorize_request(
     if not any(
         rule.method == method
         and rule.path == parts.path
-        and _allowed(parts.query, rule.query)
-        and _allowed(form, rule.form)
+        and _allowed(parts.query, rule.query, rule.arbitrary_query)
+        and _allowed(form, rule.form, rule.arbitrary_form)
         for rule in template.request_rules
     ):
         raise PolicyViolation("template_request_denied")

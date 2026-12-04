@@ -1152,9 +1152,9 @@ graph = GraphRunExecutor(
     execution_mode="live",
 )
 class RecordRunID:
-    async def execute(self, state):
+    async def execute(self, state, *, event_sink=None):
         print(state.run_id, file=sys.stderr, flush=True)
-        return await graph.execute(state)
+        return await graph.execute(state, event_sink=event_sink)
 raise SystemExit(main([
     "run", "--target-url", origin, "--max-iterations", "20", "--flag-regex", "FLAG",
 ], executor=RecordRunID()))

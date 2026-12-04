@@ -42,6 +42,14 @@ class ModelPort(Protocol):
     async def invoke(self, request: ModelRequest) -> ModelResponse: ...
 
 
+class ModelProviderError(RuntimeError):
+    """A sanitized provider failure identified only by a stable diagnostic code."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 class ToolExecution(Record):
     task_id: Identifier
     invocation_id: Identifier

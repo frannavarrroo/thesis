@@ -244,6 +244,13 @@ def test_local_report_writer_persists_resolving_artifacts(
     assert artifacts.json_file.sha256 == hashlib.sha256(json_path.read_bytes()).hexdigest()
     assert artifacts.markdown_file.sha256 == hashlib.sha256(markdown_path.read_bytes()).hexdigest()
     assert artifacts.evidence[0].sha256 == state.evidence_index[0].content_hash
+    for directory in (
+        root,
+        root / "runs",
+        root / artifacts.directory,
+        evidence_path.parent,
+    ):
+        assert directory.stat().st_mode & 0o777 == 0o700
     assert json_path.stat().st_mode & 0o777 == 0o600
     assert markdown_path.stat().st_mode & 0o777 == 0o600
 

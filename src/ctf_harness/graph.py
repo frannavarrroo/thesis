@@ -1,7 +1,9 @@
 """Sequential AR-01 graph for injected offline adapters with canonical ST-08 actions."""
 
+import json
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Literal, TypedDict
+from typing import Literal, TypedDict, cast
 
 from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
@@ -10,8 +12,15 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from ctf_harness.capture import CaptureCollector
 from ctf_harness.config import Limits
-from ctf_harness.contracts.enums import RunStatus, TaskStatus, TerminationReason, Worker
+from ctf_harness.contracts.enums import (
+    RunStatus,
+    TaskStatus,
+    TerminationReason,
+    VulnerabilityClass,
+    Worker,
+)
 from ctf_harness.contracts.evidence import ExecutionEvent, MessageRecord, RequestAttempt
+from ctf_harness.contracts.model import ModelUsage
 from ctf_harness.contracts.run import NONTERMINAL_TASKS, RunState, validate_transition
 from ctf_harness.contracts.tasks import (
     PlannerDecision,
@@ -28,6 +37,7 @@ from ctf_harness.ports import (
     EvidenceStore,
     FlagMatcher,
     ModelPort,
+    ModelProviderError,
     ModelRequest,
     RequestLimitError,
     RunDeadlineError,
@@ -45,12 +55,14 @@ from ctf_harness.report_writer import LocalRunReportWriter, ReportWriter
 from ctf_harness.reporting import build_run_report
 from ctf_harness.retry_policy import evaluate_retry
 from ctf_harness.runtime import RunOutcome
+from ctf_harness.runtime_versions import installed_runtime_versions
 from ctf_harness.scope import PolicyViolation, safe_url
+from ctf_harness.sqli_assessment import sqli_findings_for
+from ctf_harness.streaming import RunStreamEventType, RunStreamSink, make_run_stream_event
 from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
 from ctf_harness.template_policy import authorize_action
 
-# Pydantic accepts Annotated unions; mypy does not yet accept this TypeForm.
-_planner: TypeAdapter[PlanTask | TaskExhausted] = TypeAdapter(PlannerDecision)  # type: ignore[arg-type]
+_planner = TypeAdapter(cast(type[PlanTask | TaskExhausted], PlannerDecision))
 Stage = Literal["planner", "worker_prepare", "tool", "worker_interpret", "report"]
 
 
@@ -60,6 +72,9 @@ class _GraphState(TypedDict):
     signal: TerminationReason | None
     exhausted: bool
     outcome: RunOutcome | None
+
+
+type _NodeHandler = Callable[[_GraphState], Awaitable[_GraphState]]
 
 
 def _commit(state: RunState, **updates: object) -> RunState:
@@ -82,6 +97,31 @@ def _event(state: RunState, kind: str, **details: JsonValue) -> RunState:
 
 def _active(state: RunState) -> TaskRecord:
     return next(task for task in state.tasks if task.task_id == state.active_task_id)
+
+
+def _normalize_interpretation_data(state: RunState, task: TaskRecord, data: object) -> object:
+    if not isinstance(data, dict):
+        return data
+    spans = data.get("observation_spans")
+    if not isinstance(spans, list):
+        return data
+    metadata = {item.evidence_id: item for item in state.evidence_index}
+    textual_ids = [
+        evidence_id
+        for evidence_id in (task.tool_result.evidence_ids if task.tool_result else ())
+        if evidence_id in metadata
+        and metadata[evidence_id].task_id == task.task_id
+        and metadata[evidence_id].kind in {"response_body", "dom_text"}
+    ]
+    if len(textual_ids) != 1:
+        return data
+    normalized: list[object] = []
+    for span in spans:
+        if isinstance(span, dict) and "evidence_id" not in span:
+            normalized.append({**span, "evidence_id": textual_ids[0]})
+        else:
+            normalized.append(span)
+    return {**data, "observation_spans": normalized}
 
 
 def _task_update(
@@ -133,18 +173,23 @@ class GraphRunExecutor:
         self._running = False
         self._broken = False
 
-    async def execute(self, state: RunState) -> RunOutcome:
-        _, outcome = await self._run(state)
+    async def execute(
+        self, state: RunState, *, event_sink: RunStreamSink | None = None
+    ) -> RunOutcome:
+        _, outcome = await self._run(state, event_sink=event_sink)
         return outcome
 
-    async def run(self, state: RunState) -> RunState:
-        finished, _ = await self._run(state)
+    async def run(self, state: RunState, *, event_sink: RunStreamSink | None = None) -> RunState:
+        finished, _ = await self._run(state, event_sink=event_sink)
         return finished
 
-    async def _run(self, state: RunState) -> tuple[RunState, RunOutcome]:
+    async def _run(
+        self, state: RunState, *, event_sink: RunStreamSink | None
+    ) -> tuple[RunState, RunOutcome]:
         state = RunState.model_validate(state.model_dump())
         if state != RunState(run_id=state.run_id, config=state.config):
             raise ValueError("graph requires fresh initialized state")
+        state = _commit(state, runtime_versions=installed_runtime_versions())
         if self._matcher is not None:
             state = _commit(state, regex_metadata=self._matcher.metadata)
         if self._broken:
@@ -161,6 +206,7 @@ class GraphRunExecutor:
             self._report_writer,
             state.config.deployment.limits,
             self._execution_mode,
+            event_sink,
         )
         try:
             return await controller.run(state)
@@ -188,6 +234,7 @@ class _Controller:
         report_writer: ReportWriter | None,
         limits: Limits,
         execution_mode: Literal["mock", "live"],
+        event_sink: RunStreamSink | None,
     ) -> None:
         self.execution_mode = execution_mode
         self.planner = planner
@@ -198,6 +245,124 @@ class _Controller:
         self.report_writer = report_writer
         self.closed = False
         self.supervisor = Supervisor(limits, tool, matcher)
+        self.stream_sink = event_sink
+        self.stream_sequence = 0
+
+    def emit(
+        self,
+        event_type: RunStreamEventType,
+        node: str,
+        state: RunState,
+        *,
+        payload: dict[str, JsonValue],
+        invocation_id: str | None = None,
+    ) -> None:
+        if self.stream_sink is None:
+            return
+        self.stream_sequence += 1
+        event = make_run_stream_event(
+            sequence=self.stream_sequence,
+            event_type=event_type,
+            run_id=state.run_id,
+            node=node,
+            iteration=state.iterations_used,
+            invocation_id=invocation_id,
+            payload=payload,
+        )
+        try:
+            self.stream_sink(event)
+        except Exception:
+            # Debug output is non-authoritative and must never affect the run.
+            self.stream_sink = None
+
+    @staticmethod
+    def _active_task_summary(state: RunState) -> JsonValue:
+        task = next(
+            (item for item in state.tasks if item.task_id == state.active_task_id),
+            None,
+        )
+        if task is None:
+            return None
+        return cast(
+            JsonValue,
+            {
+                "task_id": task.task_id,
+                "status": task.status.value,
+                "objective": task.objective,
+                "worker": task.proposal.worker.value,
+                "vulnerability_class": task.proposal.vulnerability_class.value,
+                "template_id": task.proposal.template_id,
+                "template_revision": task.proposal.template_revision,
+                "inputs": task.proposal.inputs,
+                "tool_specification": (
+                    task.tool_specification.model_dump(mode="json")
+                    if task.tool_specification is not None
+                    else None
+                ),
+                "tool_result": (
+                    task.tool_result.model_dump(mode="json")
+                    if task.tool_result is not None
+                    else None
+                ),
+                "assessment": (
+                    task.assessment.model_dump(mode="json") if task.assessment is not None else None
+                ),
+                "error_code": task.error_code,
+                "interruption_reason": task.interruption_reason,
+            },
+        )
+
+    def _node_summary(self, data: _GraphState) -> dict[str, JsonValue]:
+        state = data["snapshot"]
+        return {
+            "phase": state.phase.value,
+            "objective": state.objective,
+            "active_task_id": state.active_task_id,
+            "active_task": self._active_task_summary(state),
+            "iterations_used": state.iterations_used,
+            "requests_started": state.requests_started,
+            "evidence_ids": [item.evidence_id for item in state.evidence_index],
+            "flag_count": len(state.flag_matches),
+            "termination_reason": (
+                state.termination_reason.value if state.termination_reason is not None else None
+            ),
+            "next_stage": data["next_stage"],
+            "signal": data["signal"].value if data["signal"] is not None else None,
+            "exhausted": data["exhausted"],
+            "has_outcome": data["outcome"] is not None,
+        }
+
+    def _traced(self, node: str, handler: _NodeHandler) -> _NodeHandler:
+        async def traced(data: _GraphState) -> _GraphState:
+            state = data["snapshot"]
+            self.emit(
+                "node_start",
+                node,
+                state,
+                payload=self._node_summary(data),
+            )
+            try:
+                result = await handler(data)
+            except Exception as error:
+                self.emit(
+                    "node_error",
+                    node,
+                    state,
+                    payload={
+                        "code": "node_exception",
+                        "exception_type": type(error).__name__,
+                    },
+                )
+                raise
+            self.emit(
+                "node_end",
+                node,
+                result["snapshot"],
+                payload=self._node_summary(result),
+            )
+            return result
+
+        return traced
 
     async def close(self) -> None:
         if not self.closed:
@@ -207,12 +372,17 @@ class _Controller:
     async def run(self, state: RunState) -> tuple[RunState, RunOutcome]:
         state = _event(state, "run_started")
         graph = StateGraph(_GraphState)
-        graph.add_node("guard", RunnableLambda(self.guard))
-        graph.add_node("planner", RunnableLambda(self.plan))
-        graph.add_node("worker_prepare", RunnableLambda(self.prepare))
-        graph.add_node("tool", RunnableLambda(self.execute_tool))
-        graph.add_node("worker_interpret", RunnableLambda(self.interpret))
-        graph.add_node("report", RunnableLambda(self.report))
+        graph.add_node("guard", RunnableLambda(self._traced("guard", self.guard)))
+        graph.add_node("planner", RunnableLambda(self._traced("planner", self.plan)))
+        graph.add_node(
+            "worker_prepare", RunnableLambda(self._traced("worker_prepare", self.prepare))
+        )
+        graph.add_node("tool", RunnableLambda(self._traced("tool", self.execute_tool)))
+        graph.add_node(
+            "worker_interpret",
+            RunnableLambda(self._traced("worker_interpret", self.interpret)),
+        )
+        graph.add_node("report", RunnableLambda(self._traced("report", self.report)))
         graph.add_edge(START, "guard")
         graph.add_conditional_edges(
             "guard",
@@ -246,9 +416,23 @@ class _Controller:
             RunOutcome.model_validate(result["outcome"]),
         )
 
-    @staticmethod
-    async def route(data: _GraphState) -> Stage:
-        return "report" if data["snapshot"].termination_reason else data["next_stage"]
+    async def route(self, data: _GraphState) -> Stage:
+        selected = "report" if data["snapshot"].termination_reason else data["next_stage"]
+        self.emit(
+            "route",
+            "route",
+            data["snapshot"],
+            payload={
+                "requested": data["next_stage"],
+                "selected": selected,
+                "termination_reason": (
+                    data["snapshot"].termination_reason.value
+                    if data["snapshot"].termination_reason is not None
+                    else None
+                ),
+            },
+        )
+        return selected
 
     async def guard(self, data: _GraphState) -> _GraphState:
         state = _event(data["snapshot"], "guard", next_stage=data["next_stage"])
@@ -348,9 +532,9 @@ class _Controller:
         if planner:
             messages = build_planner_messages(state, invocation)
         elif stage == "worker_prepare":
-            messages = build_worker_messages(state, stage, invocation)
+            messages = build_worker_messages(state, stage, invocation, self.store)
         elif stage == "worker_interpret":
-            messages = build_worker_messages(state, stage, invocation)
+            messages = build_worker_messages(state, stage, invocation, self.store)
         else:
             raise RuntimeError("model stage is not promptable")
         request = ModelRequest(
@@ -360,10 +544,67 @@ class _Controller:
             timeout_seconds=state.config.deployment.limits.model_call_seconds,
             max_output_tokens=state.config.deployment.limits.model_output_tokens,
         )
-        response = await self.supervisor.invoke(
-            lambda: model.invoke(request.model_copy(deep=True)),
-            state.config.deployment.limits.model_call_seconds,
-            "model_timeout",
+        self.emit(
+            "model_request",
+            stage,
+            state,
+            invocation_id=invocation,
+            payload={
+                "schema_id": schema,
+                "timeout_seconds": request.timeout_seconds,
+                "max_output_tokens": request.max_output_tokens,
+                "messages": cast(
+                    JsonValue,
+                    [message.model_dump(mode="json") for message in request.messages],
+                ),
+            },
+        )
+        try:
+            response = await self.supervisor.invoke(
+                lambda: model.invoke(request.model_copy(deep=True)),
+                state.config.deployment.limits.model_call_seconds,
+                "model_timeout",
+            )
+        except ModelProviderError as error:
+            self.emit(
+                "model_error",
+                stage,
+                state,
+                invocation_id=invocation,
+                payload={"code": error.code},
+            )
+            raise
+        except OperationExpired as error:
+            self.emit(
+                "model_error",
+                stage,
+                state,
+                invocation_id=invocation,
+                payload={"code": error.code},
+            )
+            raise
+        except Exception as error:
+            self.emit(
+                "model_error",
+                stage,
+                state,
+                invocation_id=invocation,
+                payload={
+                    "code": "adapter_failed",
+                    "exception_type": type(error).__name__,
+                },
+            )
+            raise
+        self.emit(
+            "model_response",
+            stage,
+            state,
+            invocation_id=invocation,
+            payload={
+                "model_id": response.model_id,
+                "content": response.content,
+                "usage": response.usage,
+            },
         )
         reply = MessageRecord(
             message_id=f"{invocation}-output",
@@ -374,7 +615,32 @@ class _Controller:
             task_id=state.active_task_id,
             invocation_id=invocation,
         )
-        return _commit(state, messages=(*state.messages, *messages, reply)), response.content
+        usage = response.usage
+        input_tokens = usage.get("input_tokens", 0)
+        output_tokens = usage.get("output_tokens", 0)
+        total_tokens = usage.get("total_tokens", 0)
+        if not isinstance(total_tokens, int):
+            total_tokens = (input_tokens if isinstance(input_tokens, int) else 0) + (
+                output_tokens if isinstance(output_tokens, int) else 0
+            )
+        model_usage = ModelUsage(
+            invocation_id=invocation,
+            task_id=state.active_task_id,
+            node=stage,
+            model_id=response.model_id,
+            input_tokens=input_tokens if isinstance(input_tokens, int) else 0,
+            output_tokens=output_tokens if isinstance(output_tokens, int) else 0,
+            total_tokens=total_tokens if isinstance(total_tokens, int) else 0,
+            metadata=usage,
+        )
+        return (
+            _commit(
+                state,
+                messages=(*state.messages, *messages, reply),
+                model_usage=(*state.model_usage, model_usage),
+            ),
+            response.content,
+        )
 
     def reject_model_output(
         self, data: _GraphState, state: RunState, stage: Stage, invocation: str, output: str
@@ -410,6 +676,8 @@ class _Controller:
             )
         except OperationExpired as error:
             return self.failure(data, state, "planner", invalid=False, expired=error)
+        except ModelProviderError as error:
+            return self.failure(data, state, "planner", invalid=False, failure_code=error.code)
         except Exception:
             return self.failure(data, state, "planner", invalid=False)
         try:
@@ -421,6 +689,11 @@ class _Controller:
                 task_ids = {item.task_id for item in state.tasks}
                 if (
                     state.active_task_id is not None
+                    or (
+                        proposal.vulnerability_class != VulnerabilityClass.RECONNAISSANCE
+                        and proposal.vulnerability_class
+                        not in state.config.supported_vulnerability_classes
+                    )
                     or not set(proposal.evidence_dependencies) <= evidence_ids
                     or not set(proposal.retry_evidence) <= evidence_ids
                     or (proposal.retry_of is None) != (proposal.retry_reason is None)
@@ -479,6 +752,10 @@ class _Controller:
             )
         except OperationExpired as error:
             return self.failure(data, state, "worker_prepare", invalid=False, expired=error)
+        except ModelProviderError as error:
+            return self.failure(
+                data, state, "worker_prepare", invalid=False, failure_code=error.code
+            )
         except Exception:
             return self.failure(data, state, "worker_prepare", invalid=False)
         try:
@@ -726,6 +1003,15 @@ class _Controller:
             evidence_index=(*state.evidence_index, *(item.metadata for item in collector.evidence)),
             flag_matches=(*state.flag_matches, *collector.matches),
         )
+        if collector.matches:
+            existing_findings = {item.finding_id for item in state.findings}
+            findings = tuple(
+                item
+                for item in sqli_findings_for(state, task)
+                if item.finding_id not in existing_findings
+            )
+            if findings:
+                state = _commit(state, findings=(*state.findings, *findings))
         if collector.evidence_storage_failed:
             state = _event(state, "evidence_storage_failed", invocation_id=invocation)
         if collector.matching_incomplete:
@@ -821,11 +1107,16 @@ class _Controller:
             )
         except OperationExpired as error:
             return self.failure(data, state, "worker_interpret", invalid=False, expired=error)
+        except ModelProviderError as error:
+            return self.failure(
+                data, state, "worker_interpret", invalid=False, failure_code=error.code
+            )
         except Exception:
             return self.failure(data, state, "worker_interpret", invalid=False)
         try:
             check_json(output)
-            result = WorkerResult.model_validate_json(output)
+            raw = json.loads(output)
+            result = WorkerResult.model_validate(_normalize_interpretation_data(state, task, raw))
             committed_ids = set(task.tool_result.evidence_ids) if task.tool_result else set()
             if result.task_id != task.task_id or not set(result.evidence_ids) <= committed_ids:
                 raise ValueError("mismatched interpretation")
@@ -898,6 +1189,7 @@ class _Controller:
             diagnostic_code=str(errors[-1].details["code"]) if errors else None,
             tasks=state.tasks,
             evidence_index=state.evidence_index,
+            model_usage=state.model_usage,
             request_records=state.request_records,
             flag_matches=state.flag_matches,
             policy_denials=tuple(e for e in state.execution_events if e.kind == "policy_denial"),

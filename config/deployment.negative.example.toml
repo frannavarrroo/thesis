@@ -1,0 +1,38 @@
+schema_version = "2"
+lab_manifests = ["../manifests/labs/sqli-negative.json"]
+component_catalogue = "../catalogues/components.example.json"
+artifact_directory = "../artifacts"
+
+[limits]
+model_call_seconds = 90.0
+tool_call_seconds = 60.0
+run_seconds = 900.0
+regex_seconds = 0.5
+model_input_tokens = 8192
+model_output_tokens = 2048
+stored_response_bytes = 1048576
+browser_actions_per_call = 8
+target_requests_per_run = 20
+cancellation_grace_seconds = 10.0
+
+[model]
+provider = "openai-compatible"
+model_id = "gpt-4o"
+base_url = "https://api.openai.com/v1"
+mutable_alias = true
+tokenizer = "utf8-byte-ceiling-v1"
+truncation_algorithm = "drop-oldest-items-v1"
+structured_output = "json_object"
+parameters = {}
+credential_reference = "env:OPENAI_API_KEY"
+
+[capture]
+textual_media_types = ["text/html", "text/plain", "application/json", "application/xml"]
+decoding = "declared-charset-else-utf8-replace"
+truncation = "prefix-bytes"
+
+[versions]
+prompt_revision = "live-v2"
+tool_schema_revision = "1"
+browser = "chromium"
+browser_revision_source = "locked-playwright"

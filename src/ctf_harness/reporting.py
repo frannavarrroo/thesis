@@ -3,7 +3,6 @@
 import hashlib
 from collections import Counter as CounterMap
 
-from ctf_harness import __version__
 from ctf_harness.contracts.enums import FindingStatus
 from ctf_harness.contracts.report import (
     CaptureCoverage,
@@ -17,6 +16,7 @@ from ctf_harness.contracts.report import (
 )
 from ctf_harness.contracts.run import RunState
 from ctf_harness.fingerprints import canonical_bytes
+from ctf_harness.runtime_versions import installed_runtime_versions
 
 
 def configuration_id(state: RunState) -> str:
@@ -102,7 +102,7 @@ def build_run_report(state: RunState, *, execution_mode: str) -> RunReport:
         "inputs": state.config.inputs.model_dump(mode="json"),
         "execution_mode": execution_mode,
         "versions": ReportVersions(
-            harness=__version__,
+            runtime=state.runtime_versions or installed_runtime_versions(),
             deployment=deployment.versions,
             provider=deployment.model.provider,
             model_id=deployment.model.model_id,
@@ -134,6 +134,7 @@ def build_run_report(state: RunState, *, execution_mode: str) -> RunReport:
         "hypotheses": [item.model_dump(mode="json") for item in state.hypotheses],
         "findings": [item.model_dump(mode="json") for item in state.findings],
         "evidence_index": [item.model_dump(mode="json") for item in state.evidence_index],
+        "model_usage": [item.model_dump(mode="json") for item in state.model_usage],
         "phase_transitions": [item.model_dump(mode="json") for item in phases],
         "policy_denials": [
             event.model_dump(mode="json")

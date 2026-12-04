@@ -735,6 +735,38 @@ def test_observations_commit_only_grounded_spans(deployment_file: Path, case: st
         assert not terminal.observations and len(planner.calls) == 1
 
 
+def test_zero_length_interpretation_span_is_treated_as_no_observation(
+    deployment_file: Path,
+) -> None:
+    executor, state, _, _, _, store = setup_graph(deployment_file, [evidence()])
+    terminal = asyncio.run(executor.run(state))
+    task = terminal.tasks[0]
+    assert task.assessment is not None
+    result = task.assessment.model_copy(
+        update={
+            "observation_spans": (EvidenceReference(evidence_id="e-1", start=0, end=0),),
+        }
+    )
+    assert observations_for(terminal, task, result, store) == ()
+
+
+def test_unique_textual_evidence_fills_missing_span_evidence_id(
+    deployment_file: Path,
+) -> None:
+    executor, state, _, _, _, _ = setup_graph(
+        deployment_file,
+        [evidence()],
+        interpretation_fields={
+            "observation_spans": [{"start": 7, "end": 11}],
+        },
+    )
+    terminal = asyncio.run(executor.run(state))
+    assert terminal.termination_reason == TerminationReason.TASK_EXHAUSTED
+    (observation,) = terminal.observations
+    assert observation.statement == "FLAG"
+    assert observation.evidence[0].evidence_id == "e-1"
+
+
 def test_observable_requires_exact_registered_capture(deployment_file: Path) -> None:
     item = evidence(content=b"fixture marker")
     item = EvidenceWrite(

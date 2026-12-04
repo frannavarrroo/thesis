@@ -10,11 +10,13 @@ from ctf_harness.contracts.evidence import (
     FlagMatch,
     RequestRecord,
 )
+from ctf_harness.contracts.model import ModelUsage
 from ctf_harness.contracts.regex import RegexMetadata
 from ctf_harness.contracts.report import ReportArtifacts, RunReport
 from ctf_harness.contracts.run import RunInputs, RunState
 from ctf_harness.contracts.tasks import TaskRecord
 from ctf_harness.rejected_output import RejectedOutputArtifact
+from ctf_harness.streaming import RunStreamSink
 
 
 class RunOutcome(Record):
@@ -38,13 +40,16 @@ class RunOutcome(Record):
     diagnostic_code: Identifier | None = None
     tasks: tuple[TaskRecord, ...] = ()
     evidence_index: tuple[EvidenceMetadata, ...] = ()
+    model_usage: tuple[ModelUsage, ...] = ()
     request_records: tuple[RequestRecord, ...] = ()
     flag_matches: tuple[FlagMatch, ...] = ()
     policy_denials: tuple[ExecutionEvent, ...] = ()
 
 
 class RunExecutor(Protocol):
-    async def execute(self, state: RunState) -> RunOutcome: ...
+    async def execute(
+        self, state: RunState, *, event_sink: RunStreamSink | None = None
+    ) -> RunOutcome: ...
 
 
 def failure_outcome(state: RunState, diagnostic_code: str) -> RunOutcome:
@@ -68,5 +73,7 @@ def failure_outcome(state: RunState, diagnostic_code: str) -> RunOutcome:
 class MockRunExecutor:
     """Fail explicitly rather than inventing evidence or a successful run."""
 
-    async def execute(self, state: RunState) -> RunOutcome:
+    async def execute(
+        self, state: RunState, *, event_sink: RunStreamSink | None = None
+    ) -> RunOutcome:
         return failure_outcome(state, "runtime_not_implemented")

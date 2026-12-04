@@ -1,0 +1,193 @@
+{
+  "schema_version": "1",
+  "lab_id": "sql-lab1-admin",
+  "revision": "1",
+  "target_origin": "http://172.30.1.10",
+  "network_id": "v1-sqli-hms-internal",
+  "ssrf": {
+    "available": false,
+    "allowed_destinations": [],
+    "enforcement_procedure_id": null
+  },
+  "supported_vulnerability_classes": [
+    "reconnaissance",
+    "sqli"
+  ],
+  "docker": {
+    "compose_file": "../../labs/v1/sqli-hms/docker-compose.yml",
+    "project_prefix": "ctf-v1-hms",
+    "services": [
+      "mysql",
+      "web"
+    ],
+    "health_path": "/",
+    "startup_seconds": 180
+  },
+  "action_templates": [
+    {
+      "template_id": "lab1-admin-read",
+      "revision": "1",
+      "description": "Read the reviewed HMS admin login page.",
+      "methods": [
+        "GET"
+      ],
+      "endpoint_paths": [
+        "/hms/admin/"
+      ],
+      "parameter_constraints": {},
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "v1 SQLi review: lab1 admin read",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "GET",
+          "path": "/hms/admin/"
+        }
+      ]
+    },
+    {
+      "template_id": "lab1-admin-login",
+      "revision": "1",
+      "description": "Submit reviewed arbitrary login fields to the fixed SELECT-only admin authentication.",
+      "methods": [
+        "POST"
+      ],
+      "endpoint_paths": [
+        "/hms/admin/index.php"
+      ],
+      "parameter_constraints": {
+        "arbitrary_form": [
+          "username",
+          "password"
+        ],
+        "max_value_length": 4096
+      },
+      "browser_steps": [],
+      "expected_side_effects": [
+        "session_creation",
+        "authentication_cookies",
+        "request_counters"
+      ],
+      "review_reference": "v1 SQLi review: lab1 admin login",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "POST",
+          "path": "/hms/admin/index.php",
+          "arbitrary_form": [
+            "username",
+            "password"
+          ],
+          "form": {
+            "submit": [
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "template_id": "lab1-dashboard-read",
+      "revision": "1",
+      "description": "Read the reviewed HMS admin dashboard.",
+      "methods": [
+        "GET"
+      ],
+      "endpoint_paths": [
+        "/hms/admin/dashboard.php"
+      ],
+      "parameter_constraints": {},
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "v1 SQLi review: lab1 dashboard",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "GET",
+          "path": "/hms/admin/dashboard.php"
+        }
+      ]
+    }
+  ],
+  "template_reviews": [
+    {
+      "lab_id": "sql-lab1-admin",
+      "lab_revision": "1",
+      "template_id": "lab1-admin-read",
+      "template_revision": "1",
+      "review_reference": "v1 SQLi review: lab1 admin read",
+      "template_sha256": "6f588c79c6d89d18f2e5a603963e168023283c1b7c6e19453db941cc596ff9ae",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    },
+    {
+      "lab_id": "sql-lab1-admin",
+      "lab_revision": "1",
+      "template_id": "lab1-admin-login",
+      "template_revision": "1",
+      "review_reference": "v1 SQLi review: lab1 admin login",
+      "template_sha256": "34fc88dffc8d9bae1c52777d95e082db4f03468121acb218c7d69baf5ef742c4",
+      "incidental_effects": [
+        "session_creation",
+        "authentication_cookies",
+        "request_counters"
+      ]
+    },
+    {
+      "lab_id": "sql-lab1-admin",
+      "lab_revision": "1",
+      "template_id": "lab1-dashboard-read",
+      "template_revision": "1",
+      "review_reference": "v1 SQLi review: lab1 dashboard",
+      "template_sha256": "00605d6114dca21babaf5afe8e98d24d2e4d8333af69c3b51148823dfdcc075f",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    }
+  ],
+  "observables": [
+    {
+      "observable_id": "lab1-admin-flag",
+      "description": "Exact reviewed lab flag appears in authenticated dashboard evidence.",
+      "evidence_kind": "response_body",
+      "expected": "FAMAF{tHE_aDmIn_AccOunT_shOUld_StAy_sAfE}"
+    }
+  ],
+  "validation_procedures": [
+    {
+      "procedure_id": "lab1-admin-sqli-validation",
+      "revision": "1",
+      "preconditions": [],
+      "action_template_ids": [
+        "lab1-admin-login",
+        "lab1-dashboard-read"
+      ],
+      "observable_ids": [
+        "lab1-admin-flag"
+      ],
+      "confirmation_rule": "matching evidence comes from the reviewed SQLi task",
+      "refutation_rule": "no matching reviewed evidence",
+      "inconclusive_rule": "insufficient retained evidence"
+    }
+  ],
+  "procedures": [
+    {
+      "procedure_id": "lab1-docker-reset",
+      "revision": "1",
+      "description": "Compose down -v and recreate from reviewed fixtures."
+    },
+    {
+      "procedure_id": "lab1-docker-ready",
+      "revision": "1",
+      "description": "Compose wait and service health checks pass."
+    }
+  ],
+  "reset_procedure_id": "lab1-docker-reset",
+  "initial_state_procedure_id": "lab1-docker-ready"
+}

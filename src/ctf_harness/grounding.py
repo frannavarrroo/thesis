@@ -40,6 +40,10 @@ def observations_for(
     evidence = {item.evidence_id: item for item in state.evidence_index}
     observations: list[Observation] = []
     for reference in result.observation_spans:
+        if reference.start is not None and reference.start == reference.end:
+            # Models commonly use 0,0 to mean "no observation". Treat it as empty rather
+            # than turning the whole interpretation into invalid output.
+            continue
         metadata = evidence.get(reference.evidence_id)
         if (
             metadata is None

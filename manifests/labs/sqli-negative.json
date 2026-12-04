@@ -1,0 +1,111 @@
+{
+  "schema_version": "1",
+  "lab_id": "sql-negative-control",
+  "revision": "1",
+  "target_origin": "http://172.30.3.10",
+  "network_id": "v1-sqli-negative-internal",
+  "ssrf": {
+    "available": false,
+    "allowed_destinations": [],
+    "enforcement_procedure_id": null
+  },
+  "supported_vulnerability_classes": [
+    "reconnaissance",
+    "sqli"
+  ],
+  "docker": {
+    "compose_file": "../../labs/v1/sqli-negative/docker-compose.yml",
+    "project_prefix": "ctf-v1-negative",
+    "services": [
+      "database",
+      "web"
+    ],
+    "health_path": "/",
+    "startup_seconds": 180
+  },
+  "action_templates": [
+    {
+      "template_id": "negative-level1",
+      "revision": "1",
+      "description": "Query the reviewed parameterized negative SQLi control.",
+      "methods": [
+        "GET"
+      ],
+      "endpoint_paths": [
+        "/"
+      ],
+      "parameter_constraints": {
+        "arbitrary_query": [
+          "q"
+        ],
+        "max_value_length": 4096
+      },
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "v1 SQLi review: parameterized negative control",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "GET",
+          "path": "/",
+          "arbitrary_query": [
+            "q"
+          ]
+        }
+      ]
+    }
+  ],
+  "template_reviews": [
+    {
+      "lab_id": "sql-negative-control",
+      "lab_revision": "1",
+      "template_id": "negative-level1",
+      "template_revision": "1",
+      "review_reference": "v1 SQLi review: parameterized negative control",
+      "template_sha256": "ccab7b540a3de995dd1dcf8bb829e2ea2c7a1202b939d42daecfc818e264be70",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    }
+  ],
+  "observables": [
+    {
+      "observable_id": "negative-no-flag",
+      "description": "No expected flag is present in the parameterized control.",
+      "evidence_kind": "response_body",
+      "expected": "NO_FLAG_EXPECTED"
+    }
+  ],
+  "validation_procedures": [
+    {
+      "procedure_id": "negative-sqli-validation",
+      "revision": "1",
+      "preconditions": [],
+      "action_template_ids": [
+        "negative-level1"
+      ],
+      "observable_ids": [
+        "negative-no-flag"
+      ],
+      "confirmation_rule": "must not confirm",
+      "refutation_rule": "parameterized query remains safe",
+      "inconclusive_rule": "fixture unavailable"
+    }
+  ],
+  "procedures": [
+    {
+      "procedure_id": "negative-docker-reset",
+      "revision": "1",
+      "description": "Compose down -v and recreate from reviewed fixtures."
+    },
+    {
+      "procedure_id": "negative-docker-ready",
+      "revision": "1",
+      "description": "Compose wait and service health checks pass."
+    }
+  ],
+  "reset_procedure_id": "negative-docker-reset",
+  "initial_state_procedure_id": "negative-docker-ready"
+}
