@@ -107,12 +107,20 @@ class StreamingExecutor(RecordingExecutor):
             event_sink(
                 make_run_stream_event(
                     sequence=1,
-                    event_type="node_start",
+                    event_type="model_request",
                     run_id=state.run_id,
                     node="planner",
                     iteration=0,
-                    invocation_id=None,
-                    payload={"phase": "reconnaissance"},
+                    invocation_id="invocation-1",
+                    payload={
+                        "schema_id": "PlannerDecision",
+                        "timeout_seconds": 5.0,
+                        "max_output_tokens": 100,
+                        "messages": [
+                            {"role": "system", "content": "trusted"},
+                            {"role": "user", "content": "hello"},
+                        ],
+                    },
                 )
             )
         return await super().execute(state, event_sink=event_sink)
@@ -157,7 +165,7 @@ def test_run_registered_labs_without_input(
     assert len(executor.states) == len(inspect_configuration(deployment_file).labs)
 
 
-def test_debug_stream_writes_json_lines_to_stderr(
+def test_debug_stream_defaults_to_human_readable_chat(
     deployment_file: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -167,11 +175,35 @@ def test_debug_stream_writes_json_lines_to_stderr(
     captured = capsys.readouterr()
     outcome = json.loads(captured.out)
     assert outcome["status"] == "finished"
+    assert "=== RUN" in captured.err
+    assert "SYSTEM · planner · invocation-1" in captured.err
+    assert "USER · planner · invocation-1" in captured.err
+    assert "hello" in captured.err
+
+
+def test_debug_stream_jsonl_format_is_machine_readable(
+    deployment_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
+    assert (
+        main(
+            run_arguments() + ["--debug-stream", "--debug-stream-format", "jsonl"],
+            executor=StreamingExecutor(),
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
     events = [json.loads(line) for line in captured.err.splitlines()]
     assert len(events) == 1
-    assert events[0]["event_type"] == "node_start"
-    assert events[0]["node"] == "planner"
-    assert events[0]["payload"] == {"phase": "reconnaissance"}
+    assert events[0]["event_type"] == "model_request"
+
+
+def test_debug_stream_format_requires_debug_stream() -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(run_arguments() + ["--debug-stream-format", "chat"])
+    assert exit_info.value.code == 2
 
 
 @pytest.mark.parametrize(

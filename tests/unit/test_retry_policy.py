@@ -127,6 +127,29 @@ def test_duplicate_without_retry_reference_is_denied(
     assert not decision.allowed and decision.reason == "duplicate_action"
 
 
+def test_changed_action_with_retry_reference_is_classified_as_mismatch(
+    deployment_file: Path,
+) -> None:
+    prior = task("task-1", status=TaskStatus.INTERRUPTED)
+    current = task(
+        "task-2",
+        status=TaskStatus.PLANNED,
+        retry_of="task-1",
+        retry_evidence=("new-evidence",),
+    )
+    decision = evaluate_retry(
+        state_with(deployment_file, prior, current),
+        current,
+        action_identity_fingerprint="9" * 64,
+        context_fingerprint="b" * 64,
+        context_evidence_ids=("new-evidence",),
+    )
+    assert not decision.allowed
+    assert decision.reason == "retry_action_mismatch"
+    assert decision.prior_task_id == "task-1"
+    assert decision.prior_action_identity_fingerprint == "1" * 64
+
+
 def test_retry_requires_changed_context_and_new_evidence(
     deployment_file: Path,
 ) -> None:
@@ -162,6 +185,7 @@ def test_retry_requires_changed_context_and_new_evidence(
     )
     assert accepted.allowed and accepted.prior_task_id == "task-1"
     assert accepted.changed_evidence_ids == ("new-evidence",)
+    assert accepted.prior_action_identity_fingerprint == "1" * 64
 
 
 def test_retry_chain_and_second_retry_are_denied(deployment_file: Path) -> None:

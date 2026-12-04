@@ -37,7 +37,7 @@ from ctf_harness.contracts.tasks import (
 from ctf_harness.evidence_outline import EvidenceOutlineItem, evidence_outline
 from ctf_harness.ports import EvidenceStore
 
-PROMPT_REVISION = "live-v2"
+PROMPT_REVISION = "live-v3"
 PLANNER_PROMPT_REVISION = PROMPT_REVISION
 PLANNER_HISTORY_LIMIT = 6
 type WorkerStage = Literal["worker_prepare", "worker_interpret"]
@@ -57,7 +57,11 @@ PLANNER_SYSTEM_PROMPT = (
     "unless proposing a compliant retry. When proposing an exploitation task for a template "
     "with arbitrary query or form inputs, populate task.inputs with concrete nonempty "
     "candidate values rather than empty strings, and cite supporting prior evidence in "
-    "evidence_dependencies. Return exactly one JSON object in one of these shapes: "
+    "evidence_dependencies. Set retry_of, retry_reason, and retry_evidence only when "
+    "repeating the exact same template, method, path, inputs, query, and form values. "
+    "Changing any payload or input creates a new action; use null/empty retry fields and "
+    "reference previous evidence through evidence_dependencies. Return exactly one JSON "
+    "object in one of these shapes: "
     '{"kind":"task","phase":"reconnaissance|vulnerability_analysis|exploitation",'
     '"transition_reason":"short_snake_case","objective":"short_snake_case","task":'
     '{"worker":"HTTPWorker|BrowserWorker","vulnerability_class":"reconnaissance|sqli",'
@@ -254,7 +258,7 @@ class PlannerUntrustedData(Record):
 
 class PlannerProjection(Record):
     schema_version: Literal["3"] = "3"
-    prompt_revision: Literal["live-v2"] = "live-v2"
+    prompt_revision: Literal["live-v3"] = "live-v3"
     budget: PromptBudget
     trusted_context: PlannerTrustedContext
     untrusted_data: PlannerUntrustedData
@@ -355,7 +359,7 @@ type WorkerUntrustedData = Annotated[
 
 class WorkerProjection(Record):
     schema_version: Literal["2"] = "2"
-    prompt_revision: Literal["live-v2"] = "live-v2"
+    prompt_revision: Literal["live-v3"] = "live-v3"
     budget: PromptBudget
     trusted_context: WorkerTrustedContext
     untrusted_data: WorkerUntrustedData

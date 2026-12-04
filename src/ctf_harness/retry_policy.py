@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from ctf_harness.contracts.base import Identifier, Record
+from ctf_harness.contracts.base import Identifier, Record, Sha256
 from ctf_harness.contracts.run import RunState
 from ctf_harness.contracts.tasks import TaskRecord
 
@@ -13,6 +13,7 @@ RetryDenialReason = Literal[
     "retry_already_used",
     "retry_context_unchanged",
     "retry_evidence_not_new",
+    "retry_action_mismatch",
 ]
 
 
@@ -21,6 +22,7 @@ class RetryDecision(Record):
     prior_task_id: Identifier | None = None
     reason: RetryDenialReason | None = None
     changed_evidence_ids: tuple[Identifier, ...] = ()
+    prior_action_identity_fingerprint: Sha256 | None = None
 
 
 def _dispatched(state: RunState, task_id: str) -> bool:
@@ -50,7 +52,22 @@ def evaluate_retry(
     ]
     if not prior:
         if task.proposal.retry_of is not None:
-            return RetryDecision(allowed=False, reason="retry_target_invalid")
+            target = next(
+                (item for item in state.tasks if item.task_id == task.proposal.retry_of),
+                None,
+            )
+            if target is not None and _dispatched(state, target.task_id):
+                return RetryDecision(
+                    allowed=False,
+                    prior_task_id=target.task_id,
+                    reason="retry_action_mismatch",
+                    prior_action_identity_fingerprint=target.action_identity_fingerprint,
+                )
+            return RetryDecision(
+                allowed=False,
+                prior_task_id=target.task_id if target is not None else None,
+                reason="retry_target_invalid",
+            )
         return RetryDecision(allowed=True)
 
     if task.proposal.retry_of is None:
@@ -96,4 +113,5 @@ def evaluate_retry(
         allowed=True,
         prior_task_id=target.task_id,
         changed_evidence_ids=changed,
+        prior_action_identity_fingerprint=target.action_identity_fingerprint,
     )

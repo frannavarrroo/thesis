@@ -123,11 +123,15 @@ routing signal, and termination state. They exclude the complete configuration a
 serialized conversation. Model request events include all bounded system/user
 messages; model response events include complete content and usage metadata.
 
-The CLI's `--debug-stream` option serializes events as compact JSON Lines to stderr
-and flushes each event. Final outcome JSON remains exclusively on stdout. The sink
-is observational: exceptions while writing it disable further debug events but do
-not alter execution, reporting, or exit status. Events are not stored in `RunState`
-or report artifacts and no provider-token streaming is claimed.
+The CLI's `--debug-stream` option renders events as a chat-style transcript to
+stderr and flushes each block. Full model messages appear as `SYSTEM`, `USER`, and
+`ASSISTANT` blocks; guards and routes are condensed, while tools use request/result
+blocks. ANSI colors are used only on a TTY and are disabled by `NO_COLOR`.
+`--debug-stream-format jsonl` preserves compact one-event-per-line output. Final
+outcome JSON remains exclusively on stdout. The sink is observational: exceptions
+while writing it disable further debug events but do not alter execution, reporting,
+or exit status. Events are not stored in `RunState` or report artifacts and no
+provider-token streaming is claimed.
 
 Prepared tasks commit canonical ST-08 context and action fingerprints. Planned tasks
 carry no canonical fingerprints. ST-09 deduplication and controlled retries use those
@@ -533,6 +537,13 @@ been dispatched, a later matching identity is denied unless its proposal referen
 that prior attempt and cites newly added evidence. New evidence means evidence in the
 current material context that was absent from the referenced attempt; free-text
 justifications do not qualify.
+
+Retry metadata identifies an exact repeat of the same canonical action. If a
+proposal changes any payload or input, it is a new action and must leave retry fields
+empty. Referencing an existing dispatched task whose action identity differs is
+denied as `retry_action_mismatch`; an unresolved or undispatched target remains
+`retry_target_invalid`. Denials include current and prior action identity digests,
+without exposing payload contents.
 
 The prior task must have dispatched the same identity, cannot itself be a retry, and
 may be retried only once. Retry chains are rejected and do not reset the allowance.

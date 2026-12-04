@@ -335,6 +335,10 @@ def test_prepare_and_interpret_have_distinct_tool_result_context(
 def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
     assert "concrete nonempty" in PLANNER_SYSTEM_PROMPT
     assert "evidence_dependencies" in PLANNER_SYSTEM_PROMPT
+    assert "exact same template, method, path, inputs, query, and form values" in (
+        PLANNER_SYSTEM_PROMPT
+    )
+    assert "Changing any payload or input creates a new action" in PLANNER_SYSTEM_PROMPT
     assert '"observation_spans":[]' in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "0 <= start < end" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "must appear as ?q=" in WORKER_PREPARE_SYSTEM_PROMPT

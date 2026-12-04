@@ -123,24 +123,29 @@ CTF_HARNESS_CONFIG=config/deployment.live.example.toml .venv/bin/ctf-harness run
   --flag-regex 'FAMAF\{[^}]+\}'
 ```
 
-Add `--debug-stream` to see LangGraph node and model activity as JSON Lines on
-stderr:
+Add `--debug-stream` to see LangGraph node and model activity as a readable chat
+transcript on stderr:
 
 ```sh
 CTF_HARNESS_CONFIG=config/deployment.live.example.toml .venv/bin/ctf-harness run \
   --target-url http://172.30.2.10/level1.php \
   --max-iterations 30 \
   --flag-regex 'FAMAF\{[^}]+\}' \
-  --debug-stream 2>debug-events.jsonl
+  --debug-stream 2>debug-events.log
 ```
 
 The stream includes node start/end summaries, routing decisions, complete model
 request messages, complete model responses, tool specifications/results, and
-sanitized node/model errors. Model output is emitted per completed response, not
-token-by-token. The final outcome JSON remains on stdout, so existing scripts can
-continue to parse it while debug events are written to stderr. Debug events are
+sanitized node/model errors. Roles are labeled `SYSTEM`, `USER`, and `ASSISTANT`;
+routine guards are condensed and tools are shown as request/result blocks. Model
+output is emitted per completed response, not token-by-token.
+
+Use `--debug-stream-format jsonl` with `--debug-stream` for the original one-event-
+per-line machine-readable representation. The final outcome JSON remains on stdout,
+so existing scripts can continue to parse it while debug output is written to
+stderr. Chat colors are enabled only for a TTY and honor `NO_COLOR`. Debug output is
 non-authoritative: a closed or failing stream does not change the run outcome or
-report. They may contain bounded target-derived text already present in model
+report. It may contain bounded target-derived text already present in model
 prompts, so treat stream files as sensitive local diagnostics.
 
 The reviewed origins are fixed bridge addresses so preflight can bind the target

@@ -15,7 +15,7 @@ from ctf_harness.contracts.enums import TerminationReason
 from ctf_harness.contracts.run import RunInputs
 from ctf_harness.preflight import PreflightError, preflight_run
 from ctf_harness.runtime import MockRunExecutor, RunExecutor
-from ctf_harness.streaming import write_json_line
+from ctf_harness.streaming import ChatStreamRenderer, write_json_line
 
 
 def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = None) -> int:
@@ -32,9 +32,16 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
     run.add_argument(
         "--debug-stream",
         action="store_true",
-        help="write JSON Lines node and model events to stderr",
+        help="write human-readable node and model events to stderr",
+    )
+    run.add_argument(
+        "--debug-stream-format",
+        choices=("chat", "jsonl"),
+        help="debug stream format; defaults to chat with --debug-stream",
     )
     args = parser.parse_args(argv)
+    if args.command == "run" and args.debug_stream_format and not args.debug_stream:
+        parser.error("--debug-stream-format requires --debug-stream")
     try:
         inputs = (
             RunInputs(
@@ -78,7 +85,15 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
             outcome = asyncio.run(
                 selected.execute(
                     state,
-                    event_sink=write_json_line if args.debug_stream else None,
+                    event_sink=(
+                        (
+                            ChatStreamRenderer()
+                            if args.debug_stream_format in {None, "chat"}
+                            else write_json_line
+                        )
+                        if args.debug_stream
+                        else None
+                    ),
                 )
             )
         except Exception:

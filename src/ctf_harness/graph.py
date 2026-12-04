@@ -812,6 +812,8 @@ class _Controller:
                 template_id=task.proposal.template_id,
                 template_revision=task.proposal.template_revision,
                 prior_task_id=retry.prior_task_id,
+                action_identity_fingerprint=action.identity_digest,
+                prior_action_identity_fingerprint=retry.prior_action_identity_fingerprint,
             )
             state = _task_update(
                 state,

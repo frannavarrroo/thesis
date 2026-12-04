@@ -196,7 +196,8 @@ def test_full_cycle_trace(worker: Worker, deployment_file: Path) -> None:
     assert planner_request.messages[0].content == PLANNER_SYSTEM_PROMPT
     planner_payload = json.loads(planner_request.messages[-1].content)
     assert planner_payload["untrusted_data"]["last_worker_result"]["task_id"] == "task-1"
-    assert len(planner_payload["untrusted_data"]["planner_history"]["messages"]) == 3
+    assert len(planner_payload["untrusted_data"]["planner_history"]["messages"]) == 2
+    assert planner_payload["untrusted_data"]["planner_history"]["omitted"] == 1
 
 
 def test_debug_stream_emits_node_and_model_events(deployment_file: Path) -> None:
@@ -498,7 +499,7 @@ def test_context_overflow_prevents_worker_prepare_model_call(
         [response(oversized.model_dump_json())],
         [preparation(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=3200)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=3500)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 2
