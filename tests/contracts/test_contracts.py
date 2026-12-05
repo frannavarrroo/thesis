@@ -92,7 +92,14 @@ def test_unregistered_origin_cannot_initialize(deployment_file: Path) -> None:
 )
 def test_node_outputs_cannot_supply_protected_state(protected: str) -> None:
     with pytest.raises(ValidationError):
-        planner_adapter.validate_python({"kind": "task_exhausted", "reason": "done", protected: 0})
+        planner_adapter.validate_python(
+            {
+                "kind": "task_exhausted",
+                "reasoning": "No useful template remains.",
+                "reason": "done",
+                protected: 0,
+            }
+        )
     with pytest.raises(ValidationError):
         WorkerPreparation.model_validate(
             {
@@ -129,6 +136,7 @@ def test_valid_task_proposal_and_tool_round_trip() -> None:
     decision = planner_adapter.validate_python(
         {
             "kind": "task",
+            "reasoning": "  Inspect the target path with the enabled read template.  ",
             "phase": "reconnaissance",
             "transition_reason": "initial inspection",
             "objective": "inspect home page",
@@ -142,6 +150,7 @@ def test_valid_task_proposal_and_tool_round_trip() -> None:
             },
         }
     )
+    assert decision.reasoning == "Inspect the target path with the enabled read template."
     assert planner_adapter.validate_json(planner_adapter.dump_json(decision)) == decision
     prepared = WorkerPreparation.model_validate(
         {
@@ -155,6 +164,34 @@ def test_valid_task_proposal_and_tool_round_trip() -> None:
         }
     )
     assert WorkerPreparation.model_validate_json(prepared.model_dump_json()) == prepared
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"kind": "task_exhausted", "reason": "done"},
+        {"kind": "task_exhausted", "reasoning": "", "reason": "done"},
+        {"kind": "task_exhausted", "reasoning": "   ", "reason": "done"},
+        {
+            "kind": "task",
+            "reasoning": "",
+            "phase": "reconnaissance",
+            "transition_reason": "initial inspection",
+            "objective": "inspect home page",
+            "task": {
+                "worker": "HTTPWorker",
+                "vulnerability_class": "reconnaissance",
+                "template_id": "home-read",
+                "template_revision": "1",
+                "inputs": {"path": "/"},
+                "evidence_dependencies": [],
+            },
+        },
+    ],
+)
+def test_planner_decision_requires_nonblank_reasoning(payload: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        planner_adapter.validate_python(payload)
 
 
 def test_flag_expression_is_not_trimmed() -> None:

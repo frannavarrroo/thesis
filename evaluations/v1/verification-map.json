@@ -20,6 +20,7 @@
     "AR-06": ["tests/unit/test_capture.py"],
     "AR-07": ["tests/unit/test_supervisor.py"],
     "AR-08": ["tests/unit/test_graph.py", "tests/integration/test_scope_transports.py"],
+    "AR-09": ["tests/contracts/test_contracts.py", "tests/unit/test_prompts.py", "tests/unit/test_graph.py"],
     "ST-01": ["tests/contracts/test_contracts.py", "tests/unit/test_graph.py"],
     "ST-02": ["tests/unit/test_graph.py"],
     "ST-03": ["tests/unit/test_capture.py", "tests/unit/test_sqli_assessment.py"],

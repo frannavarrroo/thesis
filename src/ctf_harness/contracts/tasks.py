@@ -2,11 +2,13 @@
 
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import Field, JsonValue, StringConstraints, model_validator
 
 from ctf_harness.contracts.base import Counter, Identifier, Record, Sha256
 from ctf_harness.contracts.enums import Assessment, Phase, TaskStatus, VulnerabilityClass, Worker
 from ctf_harness.contracts.evidence import EvidenceReference
+
+PlannerReasoning = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class TaskProposal(Record):
@@ -33,6 +35,7 @@ class TaskProposal(Record):
 
 class PlanTask(Record):
     kind: Literal["task"]
+    reasoning: PlannerReasoning
     phase: Phase
     transition_reason: Identifier
     objective: Identifier
@@ -41,6 +44,7 @@ class PlanTask(Record):
 
 class TaskExhausted(Record):
     kind: Literal["task_exhausted"]
+    reasoning: PlannerReasoning
     reason: Identifier
 
 

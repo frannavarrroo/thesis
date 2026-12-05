@@ -64,7 +64,8 @@ def test_chat_renderer_shows_messages_and_compact_tool_status() -> None:
             "planner",
             {
                 "content": (
-                    '{"kind":"task","task":{"template_id":"login",'
+                    '{"kind":"task","reasoning":"Use the login template.",'
+                    '"task":{"template_id":"login",'
                     '"inputs":{"username":"admin\' -- -"}}}'
                 )
             },

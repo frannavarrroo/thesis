@@ -207,6 +207,7 @@ def models(tasks: int = 1, *, browser: bool = False) -> tuple[ScriptedModel, Scr
             response(
                 {
                     "kind": "task",
+                    "reasoning": "The assigned fixture template is the next useful action.",
                     "phase": "reconnaissance",
                     "transition_reason": "test",
                     "objective": "offline",
@@ -246,7 +247,15 @@ def models(tasks: int = 1, *, browser: bool = False) -> tuple[ScriptedModel, Scr
                 ),
             ]
         )
-    planner.append(response({"kind": "task_exhausted", "reason": "done"}))
+    planner.append(
+        response(
+            {
+                "kind": "task_exhausted",
+                "reasoning": "The scheduled supervisor fixture is complete.",
+                "reason": "done",
+            }
+        )
+    )
     return ScriptedModel(planner), ScriptedModel(worker)
 
 

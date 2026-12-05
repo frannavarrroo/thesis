@@ -420,6 +420,7 @@ def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
                     response(
                         {
                             "kind": "task",
+                            "reasoning": f"Use the scheduled session fixture step {index}.",
                             "phase": "reconnaissance",
                             "transition_reason": "session fixture",
                             "objective": f"session step {index}",
@@ -444,7 +445,15 @@ def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
                     )
                     for index, (worker, template_id, retry_evidence) in enumerate(schedule, start=1)
                 ]
-                + [response({"kind": "task_exhausted", "reason": "done"})]
+                + [
+                    response(
+                        {
+                            "kind": "task_exhausted",
+                            "reasoning": "The session fixture schedule is complete.",
+                            "reason": "done",
+                        }
+                    )
+                ]
             )
 
             def worker_script(worker: str) -> ScriptedModel:
@@ -876,6 +885,7 @@ def test_live_graph_template_authorization(deployment_file: Path, case: str) -> 
             state = run_state(deployment_file, allowed.origin)
             proposal = {
                 "kind": "task",
+                "reasoning": "Use the scope fixture to test the selected policy case.",
                 "phase": "reconnaissance",
                 "transition_reason": "test",
                 "objective": "scope check",
@@ -927,7 +937,16 @@ def test_live_graph_template_authorization(deployment_file: Path, case: str) -> 
                 return ModelResponse(content=json.dumps(value), model_id="stub", usage={})
 
             planner = ScriptedModel(
-                [reply(proposal), reply({"kind": "task_exhausted", "reason": "done"})]
+                [
+                    reply(proposal),
+                    reply(
+                        {
+                            "kind": "task_exhausted",
+                            "reasoning": "The scope fixture case is complete.",
+                            "reason": "done",
+                        }
+                    ),
+                ]
             )
             worker = ScriptedModel(
                 [
@@ -1132,7 +1151,8 @@ def response(data):
 
 if action == "request":
     plans = [response({
-        "kind": "task", "phase": "reconnaissance", "transition_reason": "fixture",
+        "kind": "task", "reasoning": "Read the stalled fixture request.",
+        "phase": "reconnaissance", "transition_reason": "fixture",
         "objective": "read fixture", "task": {
             "worker": "HTTPWorker", "vulnerability_class": "reconnaissance",
             "template_id": "read", "template_revision": "1", "inputs": {},
@@ -1144,7 +1164,11 @@ if action == "request":
         "tool": {"kind": "http", "method": "GET", "url": origin + "/stall", "headers": {}},
     })]
 else:
-    plans = [response({"kind": "task_exhausted", "reason": "fresh fixture run"})]
+    plans = [response({
+        "kind": "task_exhausted",
+        "reasoning": "Start with no inherited work from the interrupted process.",
+        "reason": "fresh fixture run",
+    })]
     preparation = []
 graph = GraphRunExecutor(
     planner=ScriptedModel(plans), http_worker=ScriptedModel(preparation),

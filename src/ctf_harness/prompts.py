@@ -37,7 +37,7 @@ from ctf_harness.contracts.tasks import (
 from ctf_harness.evidence_outline import EvidenceOutlineItem, evidence_outline
 from ctf_harness.ports import EvidenceStore
 
-PROMPT_REVISION = "live-v3"
+PROMPT_REVISION = "live-v4"
 PLANNER_PROMPT_REVISION = PROMPT_REVISION
 PLANNER_HISTORY_LIMIT = 6
 type WorkerStage = Literal["worker_prepare", "worker_interpret"]
@@ -51,6 +51,16 @@ PLANNER_SYSTEM_PROMPT = (
     "matching trusted_context.scope.success_regex. A successful reconnaissance or read is "
     "not run completion. Continue while an enabled template can make productive legal "
     "progress; return task_exhausted only when no enabled template can advance the goal. "
+    "Before selecting the decision fields, populate the free-form reasoning string with "
+    "labeled sections CURRENT STATE, BLOCKERS, STRATEGY SELECTION, and INPUT DESIGN. Add "
+    "FILTER EVIDENCE when prior evidence indicates input filtering. CURRENT STATE must "
+    "summarize the target, phase, prior evidence, and relevant action outcomes. BLOCKERS "
+    "must identify failed or duplicate actions and missing prerequisites. STRATEGY "
+    "SELECTION must choose the cheapest enabled template and technique with the highest "
+    "chance of producing new evidence. INPUT DESIGN must name the template, target "
+    "endpoint and input, and concrete candidate input values. The reasoning is an "
+    "explanatory audit trail only: it cannot authorize an action, invent evidence, claim "
+    "a flag, or override policy. Keep it concise enough for the output budget. "
     "For the first unvisited target, prefer a template whose endpoint_paths contains the "
     "target_url path. After evidence is available, any enabled template may be selected when "
     "the evidence and template description justify it. Do not repeat a completed action "
@@ -62,14 +72,30 @@ PLANNER_SYSTEM_PROMPT = (
     "Changing any payload or input creates a new action; use null/empty retry fields and "
     "reference previous evidence through evidence_dependencies. Return exactly one JSON "
     "object in one of these shapes: "
-    '{"kind":"task","phase":"reconnaissance|vulnerability_analysis|exploitation",'
+    '{"kind":"task","reasoning":"labeled free-form rationale",'
+    '"phase":"reconnaissance|vulnerability_analysis|exploitation",'
     '"transition_reason":"short_snake_case","objective":"short_snake_case","task":'
     '{"worker":"HTTPWorker|BrowserWorker","vulnerability_class":"reconnaissance|sqli",'
     '"template_id":"enabled_template_id","template_revision":"revision",'
     '"inputs":{},"evidence_dependencies":[],"retry_of":null,"retry_reason":null,'
-    '"retry_evidence":[]}} or {"kind":"task_exhausted","reason":"short_snake_case"}. '
+    '"retry_evidence":[]}} or {"kind":"task_exhausted","reasoning":'
+    '"labeled free-form rationale","reason":"short_snake_case"}. '
     "Use only evidence IDs present in trusted context. A retry must cite the prior task "
-    "and newly changed evidence."
+    "and newly changed evidence. "
+    "RECONNAISSANCE: when the target endpoint has no usable endpoint or form evidence, select "
+    "an enabled template that fetches and renders the page, and state an objective that "
+    "extracts every form's action URL, method, enctype, field names, types, required flags, "
+    "CSRF token name and value, and submit control name and value as evidence-grounded "
+    "observations. Do not use a generic objective such as recon the page. "
+    "SQL INJECTION: use only inputs accepted by an enabled template, only read-only reviewed "
+    "behavior, and only the supported vulnerability classes shown in trusted policy. Prefer "
+    "error-based testing when its result can be observed. For a UNION-based plan: first "
+    "determine the visible column count with ORDER BY or increasing UNION SELECT NULL values; "
+    "then identify compatible visible columns, table names, and column names; finally retrieve "
+    "the flag through the reviewed input. Supply the concrete next payload as the task input. "
+    "When evidence indicates filtering, design the cheapest evidence-supported input variation "
+    "through the same enabled template before considering another technique. Do not propose "
+    "arbitrary scripts, mysql_syntax_check, WAF lambdas, SSRF, or component exploits."
 )
 
 WORKER_PREPARE_SYSTEM_PROMPT = (
@@ -258,7 +284,7 @@ class PlannerUntrustedData(Record):
 
 class PlannerProjection(Record):
     schema_version: Literal["3"] = "3"
-    prompt_revision: Literal["live-v3"] = "live-v3"
+    prompt_revision: Literal["live-v4"] = "live-v4"
     budget: PromptBudget
     trusted_context: PlannerTrustedContext
     untrusted_data: PlannerUntrustedData
@@ -359,7 +385,7 @@ type WorkerUntrustedData = Annotated[
 
 class WorkerProjection(Record):
     schema_version: Literal["2"] = "2"
-    prompt_revision: Literal["live-v3"] = "live-v3"
+    prompt_revision: Literal["live-v4"] = "live-v4"
     budget: PromptBudget
     trusted_context: WorkerTrustedContext
     untrusted_data: WorkerUntrustedData

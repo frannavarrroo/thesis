@@ -40,6 +40,7 @@ def proposal(
     return response(
         {
             "kind": "task",
+            "reasoning": "CURRENT STATE: the reviewed SQLi fixture is ready.",
             "phase": Phase.EXPLOITATION.value,
             "transition_reason": "reviewed SQLi fixture",
             "objective": objective,
@@ -168,7 +169,13 @@ def level_flow(
                     objective="reviewed SQL injection",
                     inputs={"q": query},
                 ),
-                response({"kind": "task_exhausted", "reason": "done"}),
+                response(
+                    {
+                        "kind": "task_exhausted",
+                        "reasoning": "The reviewed SQLi fixture run is complete.",
+                        "reason": "done",
+                    }
+                ),
             ]
         ),
         http_worker=ScriptedModel([preparation(task_id, action), interpretation(task_id)]),

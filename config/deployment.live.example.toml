@@ -21,7 +21,7 @@ cancellation_grace_seconds = 10.0
 [model]
 provider = "openai-compatible"
 # Editable example; use the model ID supported by your compatible endpoint.
-model_id = "gpt-4o"
+model_id = "gpt-5.4"
 base_url = "https://api.openai.com/v1"
 mutable_alias = true
 tokenizer = "utf8-byte-ceiling-v1"
@@ -36,7 +36,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "live-v3"
+prompt_revision = "live-v4"
 tool_schema_revision = "1"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

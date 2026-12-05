@@ -47,6 +47,7 @@ def fresh(deployment_file: Path, maximum: int = 30, input_tokens: int | None = N
 def proposal(worker: Worker = Worker.HTTP, phase: Phase = Phase.RECONNAISSANCE) -> PlanTask:
     return PlanTask(
         kind="task",
+        reasoning="CURRENT STATE: the synthetic target is ready for one reviewed read.",
         phase=phase,
         transition_reason="synthetic phase choice",
         objective="synthetic experiment",
@@ -66,7 +67,10 @@ def response(content: str) -> ModelResponse:
 
 
 def exhausted() -> ModelResponse:
-    return response('{"kind":"task_exhausted","reason":"script complete"}')
+    return response(
+        '{"kind":"task_exhausted","reasoning":"No productive enabled template remains.",'
+        '"reason":"script complete"}'
+    )
 
 
 def preparation(
@@ -179,6 +183,7 @@ def test_full_cycle_trace(worker: Worker, deployment_file: Path) -> None:
     assert state.tasks[0].context_fingerprint is not None
     assert state.tasks[0].action_fingerprint is not None
     assert state.tasks[0].context_version == state.context_version >= 1
+    assert "reasoning" not in state.tasks[0].model_dump()
     assert any(event.kind == "action_fingerprinted" for event in state.execution_events)
     assert len(http.calls) == (2 if worker == Worker.HTTP else 0)
     assert len(browser.calls) == (2 if worker == Worker.BROWSER else 0)
@@ -198,6 +203,10 @@ def test_full_cycle_trace(worker: Worker, deployment_file: Path) -> None:
     assert planner_payload["untrusted_data"]["last_worker_result"]["task_id"] == "task-1"
     assert len(planner_payload["untrusted_data"]["planner_history"]["messages"]) == 2
     assert planner_payload["untrusted_data"]["planner_history"]["omitted"] == 1
+    assert (
+        "CURRENT STATE: the synthetic target"
+        in (planner_payload["untrusted_data"]["planner_history"]["messages"][1]["content"])
+    )
 
 
 def test_debug_stream_emits_node_and_model_events(deployment_file: Path) -> None:
@@ -225,7 +234,10 @@ def test_debug_stream_emits_node_and_model_events(deployment_file: Path) -> None
     messages = request.payload["messages"]
     assert isinstance(messages, list) and len(messages) == 2
     response = next(event for event in events if event.event_type == "model_response")
-    assert response.payload["content"] == ('{"kind":"task_exhausted","reason":"script complete"}')
+    assert response.payload["content"] == (
+        '{"kind":"task_exhausted","reasoning":"No productive enabled template remains.",'
+        '"reason":"script complete"}'
+    )
     planner_start = next(
         event for event in events if event.node == "planner" and event.event_type == "node_start"
     )
@@ -474,14 +486,14 @@ def test_duplicate_action_is_policy_denied_without_tool_dispatch(
 def test_context_overflow_prevents_second_planner_model_call(deployment_file: Path) -> None:
     responses = [
         response(proposal().model_dump_json()),
-        response('{"kind":"task_exhausted","reason":"script complete"}'),
+        exhausted(),
     ]
     executor, planner, http, _, tool = executor_for(
         responses,
         [preparation(1), interpretation(1, explanation="X" * 5000)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=4000)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=6000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 5
@@ -499,7 +511,7 @@ def test_context_overflow_prevents_worker_prepare_model_call(
         [response(oversized.model_dump_json())],
         [preparation(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=3500)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=6000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 2
@@ -531,7 +543,7 @@ def test_context_overflow_prevents_worker_interpret_model_call(
         [huge_preparation, interpretation(1)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=3500)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=6000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 4
@@ -856,11 +868,28 @@ def test_rejection_storage_failure_is_sanitized(deployment_file: Path) -> None:
 
 
 def test_valid_response_creates_no_rejection_artifacts(deployment_file: Path) -> None:
-    executor, *_ = executor_for([response('{"kind":"task_exhausted","reason":"fixture"}')])
+    executor, *_ = executor_for(
+        [
+            response(
+                '{"kind":"task_exhausted","reasoning":"The fixture is complete.",'
+                '"reason":"fixture"}'
+            )
+        ]
+    )
     outcome = asyncio.run(executor.execute(fresh(deployment_file)))
     assert outcome.termination_reason == TerminationReason.TASK_EXHAUSTED
     assert not outcome.rejected_outputs
     assert not (deployment_file.parent.parent / "artifacts").exists()
+
+
+def test_missing_planner_reasoning_is_invalid_before_dispatch(deployment_file: Path) -> None:
+    missing = proposal().model_dump(mode="json")
+    missing.pop("reasoning")
+    executor, _, http, browser, tool = executor_for([response(json.dumps(missing)), exhausted()])
+    state = asyncio.run(executor.run(fresh(deployment_file)))
+    assert_terminal(state, TerminationReason.INVALID_OUTPUT)
+    assert not state.tasks
+    assert not http.calls and not browser.calls and not tool.calls
 
 
 def planned_snapshot(deployment_file: Path) -> dict[str, JsonValue]:

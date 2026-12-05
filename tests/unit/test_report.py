@@ -311,7 +311,10 @@ def test_report_persistence_failure_is_not_success(
         planner=ScriptedModel(
             [
                 ModelResponse(
-                    content='{"kind":"task_exhausted","reason":"done"}',
+                    content=(
+                        '{"kind":"task_exhausted","reasoning":"Report fixture complete.",'
+                        '"reason":"done"}'
+                    ),
                     model_id="stub",
                     usage={},
                 )
@@ -340,7 +343,10 @@ def test_cli_report_persistence_failure_is_non_success(
         planner=ScriptedModel(
             [
                 ModelResponse(
-                    content='{"kind":"task_exhausted","reason":"done"}',
+                    content=(
+                        '{"kind":"task_exhausted","reasoning":"Report fixture complete.",'
+                        '"reason":"done"}'
+                    ),
                     model_id="stub",
                     usage={},
                 )
@@ -387,7 +393,10 @@ def test_live_graph_auto_writes_report_artifacts(
         planner=ScriptedModel(
             [
                 ModelResponse(
-                    content='{"kind":"task_exhausted","reason":"done"}',
+                    content=(
+                        '{"kind":"task_exhausted","reasoning":"Report fixture complete.",'
+                        '"reason":"done"}'
+                    ),
                     model_id="stub",
                     usage={},
                 )

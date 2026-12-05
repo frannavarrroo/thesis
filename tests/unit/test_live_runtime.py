@@ -17,7 +17,7 @@ from ctf_harness.secrets import CredentialResolutionError, resolve_credential
 
 
 class FakeResponse:
-    content = '{"kind":"task_exhausted","reason":"done"}'
+    content = '{"kind":"task_exhausted","reasoning":"Adapter fixture complete.","reason":"done"}'
     usage_metadata = {
         "input_tokens": 11,
         "output_tokens": 7,
@@ -104,7 +104,7 @@ def test_openai_compatible_adapter_translates_and_records_usage(
         max_output_tokens=100,
     )
     response = asyncio.run(adapter.invoke(request))
-    assert response.model_id == "gpt-4o"
+    assert response.model_id == "gpt-5.4"
     assert response.usage["total_tokens"] == 18
     assert fake.kwargs["max_retries"] == 0
     assert fake.kwargs["model_kwargs"]["response_format"] == {"type": "json_object"}

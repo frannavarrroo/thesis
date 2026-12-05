@@ -457,6 +457,15 @@ messages are included, in insertion order; worker-channel history is excluded.
 Evidence bytes, artifact locations, request/event ledgers, and the complete run
 configuration are not part of the projection.
 
+Planner task and exhaustion outputs require a nonblank free-form `reasoning` string.
+The static prompt asks for concise labeled context covering current state, blockers,
+strategy selection, designed template inputs, and observed filtering when present.
+The rationale is explanatory only and cannot authorize a task or alter protected
+state. Accepted reasoning remains part of the recorded planner messages and debug
+model response; it is not copied into `TaskRecord`, counters, policy, evidence,
+findings, or the deterministic report. Missing or whitespace-only reasoning is
+invalid model output and causes no task creation or tool dispatch.
+
 The canonical role/content JSON is measured with `utf8-byte-ceiling-v1`, which counts
 one UTF-8 byte as one conservative token. The projection fits the configured
 `model_input_tokens` in priority order: trusted control/policy plus the active

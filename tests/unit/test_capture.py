@@ -157,6 +157,7 @@ def setup_graph(
             response(
                 {
                     "kind": "task",
+                    "reasoning": "Read the assigned fixture before interpreting its result.",
                     "phase": "reconnaissance",
                     "transition_reason": "test",
                     "objective": "offline capture",
@@ -170,7 +171,13 @@ def setup_graph(
                     },
                 }
             ),
-            response({"kind": "task_exhausted", "reason": "done"}),
+            response(
+                {
+                    "kind": "task_exhausted",
+                    "reasoning": "No capture fixture action remains.",
+                    "reason": "done",
+                }
+            ),
         ]
     )
     specification: object = (

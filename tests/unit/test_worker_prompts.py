@@ -339,6 +339,17 @@ def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
         PLANNER_SYSTEM_PROMPT
     )
     assert "Changing any payload or input creates a new action" in PLANNER_SYSTEM_PROMPT
+    assert "CURRENT STATE" in PLANNER_SYSTEM_PROMPT
+    assert "BLOCKERS" in PLANNER_SYSTEM_PROMPT
+    assert "STRATEGY SELECTION" in PLANNER_SYSTEM_PROMPT
+    assert "INPUT DESIGN" in PLANNER_SYSTEM_PROMPT
+    assert "FILTER EVIDENCE" in PLANNER_SYSTEM_PROMPT
+    assert "UNION SELECT NULL" in PLANNER_SYSTEM_PROMPT
+    assert "form's action URL" in PLANNER_SYSTEM_PROMPT
+    assert "arbitrary scripts" in PLANNER_SYSTEM_PROMPT
+    assert "SSRF" in PLANNER_SYSTEM_PROMPT
+    assert "component exploits" in PLANNER_SYSTEM_PROMPT
+    assert "mysql_syntax_check" in PLANNER_SYSTEM_PROMPT
     assert '"observation_spans":[]' in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "0 <= start < end" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "must appear as ?q=" in WORKER_PREPARE_SYSTEM_PROMPT
