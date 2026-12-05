@@ -17,6 +17,7 @@ from ctf_harness.contracts.base import (
 )
 from ctf_harness.contracts.enums import (
     Assessment,
+    EvidenceBasis,
     FindingStatus,
     HypothesisStatus,
     Phase,
@@ -37,7 +38,7 @@ from ctf_harness.contracts.tasks import (
 from ctf_harness.evidence_outline import EvidenceOutlineItem, evidence_outline
 from ctf_harness.ports import EvidenceStore
 
-PROMPT_REVISION = "live-v8"
+PROMPT_REVISION = "live-v9"
 PLANNER_PROMPT_REVISION = PROMPT_REVISION
 PLANNER_HISTORY_LIMIT = 6
 type WorkerStage = Literal["worker_prepare", "worker_interpret"]
@@ -88,6 +89,9 @@ output budget.
 2. **EVIDENCE OVER GUESSING**: Use observations and prior results to choose targets,
    names, and payloads. Do not guess table or column names when the evidence already
    contains them.
+   Treat `evidence_basis=reflection_only` or `no_change` as insufficient support for
+   an exploitation success, even when the worker labels another part of its result
+   positively.
 3. **TARGET-PATH PRIORITY**: For the first unvisited target, prefer an enabled template
    whose `endpoint_paths` contains `trusted_context.scope.target_url`'s path. After
    evidence exists, select any enabled template justified by that evidence.
@@ -270,9 +274,23 @@ unavailable to future planning.
 4. **Check column names.** Inspect the full retained text for column names. State
    explicitly whether any were found and list the exact names. Do not infer names from
    expected schemas.
-5. **Assess task support.** Use `positive` only when current evidence supports the
-   assigned objective, `negative` when it contradicts it, and `inconclusive` when the
-   evidence does not decide it. HTTP success alone is insufficient.
+5. **Classify evidence basis.** Select exactly one:
+   - `result_data`: evaluated data or a rendered result value supports the objective.
+   - `state_change`: authentication, navigation, visibility, or result-count behavior
+     changed in a way that supports the objective.
+   - `error`: a relevant application or SQL error supports the objective.
+   - `metadata`: database, schema, table, column, or version metadata supports the
+     objective.
+   - `reflection_only`: the submitted input appears, but no result outside that
+     reflection supports the objective.
+   - `no_change`: the response does not provide objective-supporting evidence.
+6. **Assess task support.** Use `positive` only with `result_data`, `state_change`,
+   `error`, or `metadata`. Use `negative` or `inconclusive` for `reflection_only` and
+   `no_change`. HTTP success and input reflection alone are insufficient.
+
+For a UNION visibility probe, literal markers or numbers that appear only inside the
+reflected submitted query are `reflection_only`. A positive result requires the
+evaluated marker or union-produced row/value to appear outside that reflection.
 
 ## REQUIRED EXPLANATION FORMAT
 
@@ -322,6 +340,7 @@ Return exactly one JSON object shaped as:
 {
   "task_id": "assigned_task_id",
   "assessment": "positive|negative|inconclusive",
+  "evidence_basis": "result_data|state_change|error|metadata|reflection_only|no_change",
   "evidence_ids": [],
   "observation_spans": [],
   "explanation": "reflection=...;table_names=...;column_names=...;result=..."
@@ -336,6 +355,8 @@ Return exactly one JSON object shaped as:
 4. Explicitly report input reflection.
 5. Preserve exact evidence offsets and do not exceed `character_count`.
 6. Never claim a flag.
+7. Never return `assessment=positive` with `evidence_basis=reflection_only` or
+   `no_change`.
 """
 
 
@@ -402,6 +423,7 @@ class PromptBudget(Record):
 class PriorActionOutcome(Record):
     status: TaskStatus
     assessment: Assessment | None
+    evidence_basis: EvidenceBasis | None
     error_code: Identifier | None
     interruption_reason: Identifier | None
 
@@ -488,7 +510,7 @@ class PlannerUntrustedData(Record):
 
 class PlannerProjection(Record):
     schema_version: Literal["3"] = "3"
-    prompt_revision: Literal["live-v8"] = "live-v8"
+    prompt_revision: Literal["live-v9"] = "live-v9"
     budget: PromptBudget
     trusted_context: PlannerTrustedContext
     untrusted_data: PlannerUntrustedData
@@ -589,7 +611,7 @@ type WorkerUntrustedData = Annotated[
 
 class WorkerProjection(Record):
     schema_version: Literal["2"] = "2"
-    prompt_revision: Literal["live-v8"] = "live-v8"
+    prompt_revision: Literal["live-v9"] = "live-v9"
     budget: PromptBudget
     trusted_context: WorkerTrustedContext
     untrusted_data: WorkerUntrustedData
@@ -611,6 +633,9 @@ def _prior_action(task: TaskRecord) -> PriorActionMemory:
         outcome=PriorActionOutcome(
             status=task.status,
             assessment=assessment,
+            evidence_basis=(
+                task.assessment.evidence_basis if task.assessment is not None else None
+            ),
             error_code=task.error_code,
             interruption_reason=task.interruption_reason,
         ),

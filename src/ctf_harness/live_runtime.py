@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ctf_harness.config import InspectionResult
+from ctf_harness.config import InspectionResult, ModelConfiguration
 from ctf_harness.contracts.run import RunState
 from ctf_harness.docker_lab import DockerLabError, DockerLabManager
 from ctf_harness.graph import GraphRunExecutor
@@ -13,6 +13,13 @@ from ctf_harness.streaming import RunStreamSink
 from ctf_harness.testing.capture import InMemoryEvidenceStore
 from ctf_harness.transports.http import ScopedHTTPTransport
 from ctf_harness.transports.tool import ScopedTool
+
+
+def role_model_configurations(
+    configuration: ModelConfiguration,
+) -> tuple[ModelConfiguration, ModelConfiguration]:
+    worker = configuration.model_copy(update={"model_id": configuration.effective_worker_model_id})
+    return configuration, worker
 
 
 class LiveRunExecutor:
@@ -56,7 +63,11 @@ class LiveRunExecutor:
         await docker.reset()
         try:
             limits = state.config.deployment.limits
-            model = OpenAICompatibleModel(state.config.deployment.model, limits)
+            planner_configuration, worker_configuration = role_model_configurations(
+                state.config.deployment.model
+            )
+            planner_model = OpenAICompatibleModel(planner_configuration, limits)
+            worker_model = OpenAICompatibleModel(worker_configuration, limits)
             store = InMemoryEvidenceStore()
             tool = ScopedTool(
                 ScopedHTTPTransport(
@@ -66,9 +77,9 @@ class LiveRunExecutor:
                 browser_action_limit=limits.browser_actions_per_call,
             )
             graph = GraphRunExecutor(
-                planner=model,
-                http_worker=model,
-                browser_worker=model,
+                planner=planner_model,
+                http_worker=worker_model,
+                browser_worker=worker_model,
                 tool=tool,
                 evidence_store=store,
                 flag_matcher=PythonRegexFlagMatcher(),

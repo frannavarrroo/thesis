@@ -199,6 +199,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return fail("model_provider_mismatch")
         if inspection.configuration.model.model_id != manifest["model_profile"]["model_id"]:
             return fail("model_id_mismatch")
+        if inspection.configuration.model.effective_worker_model_id != manifest[
+            "model_profile"
+        ].get("worker_model_id"):
+            return fail("worker_model_id_mismatch")
         limits = inspection.configuration.limits
         if (
             limits.target_requests_per_run != manifest["budgets"]["target_requests_per_run"]

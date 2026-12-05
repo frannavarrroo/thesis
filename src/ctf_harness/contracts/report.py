@@ -21,6 +21,7 @@ class ReportVersions(Record):
     deployment: VersionConfiguration
     provider: Identifier | None
     model_id: Identifier | None
+    worker_model_id: Identifier | None
     mutable_alias: bool
     tokenizer: Identifier
     prompt_truncation: Identifier

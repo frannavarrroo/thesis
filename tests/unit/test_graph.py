@@ -120,6 +120,7 @@ def interpretation(index: int, explanation: str = "offline only") -> ModelRespon
             {
                 "task_id": f"task-{index}",
                 "assessment": "inconclusive",
+                "evidence_basis": "no_change",
                 "evidence_ids": [],
                 "explanation": explanation,
             }

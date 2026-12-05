@@ -65,6 +65,7 @@ def interpretation(index: int) -> ModelResponse:
         {
             "task_id": f"task-{index}",
             "assessment": "inconclusive",
+            "evidence_basis": "no_change",
             "evidence_ids": [],
             "explanation": "reviewed fixture response",
         }

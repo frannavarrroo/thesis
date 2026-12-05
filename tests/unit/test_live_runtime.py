@@ -19,6 +19,7 @@ from ctf_harness.contracts.tasks import (
     WorkerResult,
 )
 from ctf_harness.docker_lab import DockerLabManager
+from ctf_harness.live_runtime import role_model_configurations
 from ctf_harness.ports import ModelProviderError, ModelRequest
 from ctf_harness.providers import openai_compatible
 from ctf_harness.providers.openai_compatible import OpenAICompatibleModel
@@ -178,8 +179,8 @@ def test_openai_compatible_adapter_translates_and_records_usage(
         ),
         (
             "WorkerResult",
-            '{"task_id":"task-1","assessment":"negative","evidence_ids":[],'
-            '"explanation":"none","observation_spans":[]}',
+            '{"task_id":"task-1","assessment":"negative","evidence_basis":"no_change",'
+            '"evidence_ids":[],"explanation":"none","observation_spans":[]}',
             WorkerResult,
         ),
     ],
@@ -250,6 +251,7 @@ def test_structured_output_parse_failure_preserves_raw_tool_arguments(
     arguments = {
         "task_id": "task-6",
         "assessment": "negative",
+        "evidence_basis": "no_change",
         "evidence_ids": [],
         "explanation": "none",
         "observation_spans": [935, 986],
@@ -355,3 +357,11 @@ def test_live_example_is_structurally_available(deployment_file: Path) -> None:
     assert inspection.live_execution_available
     assert len(inspection.labs) == 3
     assert all(lab.docker is not None for lab in inspection.labs)
+
+
+def test_live_roles_use_separate_planner_and_worker_models(deployment_file: Path) -> None:
+    inspection = inspect_configuration(deployment_file.parent / "deployment.live.example.toml")
+    planner, worker = role_model_configurations(inspection.configuration.model)
+    assert planner.model_id == "gpt-5.4"
+    assert worker.model_id == "gpt-4o"
+    assert worker.effective_worker_model_id == "gpt-4o"

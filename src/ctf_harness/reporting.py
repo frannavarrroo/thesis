@@ -106,6 +106,7 @@ def build_run_report(state: RunState, *, execution_mode: str) -> RunReport:
             deployment=deployment.versions,
             provider=deployment.model.provider,
             model_id=deployment.model.model_id,
+            worker_model_id=deployment.model.effective_worker_model_id,
             mutable_alias=deployment.model.mutable_alias,
             tokenizer=deployment.model.tokenizer,
             prompt_truncation=deployment.model.truncation_algorithm,

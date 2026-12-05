@@ -119,6 +119,7 @@ def test_node_outputs_cannot_supply_protected_state(protected: str) -> None:
             {
                 "task_id": "task-1",
                 "assessment": "negative",
+                "evidence_basis": "no_change",
                 "evidence_ids": [],
                 "explanation": "no result",
                 protected: 0,
@@ -136,11 +137,34 @@ def test_invalid_worker_and_multiple_tool_calls_rejected() -> None:
             {
                 "task_id": "task-6",
                 "assessment": "negative",
+                "evidence_basis": "no_change",
                 "evidence_ids": ["evidence-1"],
                 "explanation": "no_results_from_union_select",
                 "observation_spans": [935, 986],
             }
         )
+    with pytest.raises(ValidationError, match="positive assessment requires"):
+        WorkerResult.model_validate(
+            {
+                "task_id": "task-1",
+                "assessment": "positive",
+                "evidence_basis": "reflection_only",
+                "evidence_ids": ["evidence-1"],
+                "explanation": "payload_reflected",
+                "observation_spans": [],
+            }
+        )
+    positive = WorkerResult.model_validate(
+        {
+            "task_id": "task-1",
+            "assessment": "positive",
+            "evidence_basis": "result_data",
+            "evidence_ids": ["evidence-1"],
+            "explanation": "evaluated_marker_visible",
+            "observation_spans": [],
+        }
+    )
+    assert positive.assessment.value == "positive"
 
 
 def test_valid_task_proposal_and_tool_round_trip() -> None:

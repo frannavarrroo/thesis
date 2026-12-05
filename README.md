@@ -73,6 +73,10 @@ function tools with nonzero reasoning effort on Chat Completions. Worker prepare
 interpret requests use Chat Completions, omit the effort parameter, and retain the
 model provider's default.
 
+`model_id` selects the planner model and `worker_model_id` selects the shared HTTP and
+Browser worker model. If `worker_model_id` is omitted, workers use `model_id`. The
+shipped live profiles use planner `gpt-5.4` and workers `gpt-4o`.
+
 Procedure descriptions are documentation, while enabled request rules and templates
 are executable policy. SSRF remains unavailable for every registered lab, so SSRF
 proposals are rejected rather than dispatched.

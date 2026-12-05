@@ -35,6 +35,7 @@ class Limits(Record):
 class ModelConfiguration(Record):
     provider: Identifier | None = None
     model_id: Identifier | None = None
+    worker_model_id: Identifier | None = None
     base_url: Identifier | None = None
     mutable_alias: bool = False
     tokenizer: Literal["utf8-byte-ceiling-v1"]
@@ -43,6 +44,10 @@ class ModelConfiguration(Record):
     planner_reasoning_effort: ReasoningEffort = "medium"
     parameters: dict[str, JsonValue]
     credential_reference: Identifier | None = None
+
+    @property
+    def effective_worker_model_id(self) -> str | None:
+        return self.worker_model_id or self.model_id
 
     @model_validator(mode="after")
     def opaque_credentials_only(self) -> Self:

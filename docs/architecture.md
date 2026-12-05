@@ -38,7 +38,7 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 
 | Module boundary | Responsibility |
 | --- | --- |
-| Model provider | `OpenAICompatibleModel` uses `ChatOpenAI.with_structured_output`, stage-specific Pydantic schemas and planner reasoning effort, no retries, explicit timeouts/output limits, and runtime-only credentials. |
+| Model provider | Separate planner and worker `OpenAICompatibleModel` instances use stage-specific models, `ChatOpenAI.with_structured_output`, Pydantic schemas and planner reasoning effort, no retries, explicit timeouts/output limits, and runtime-only credentials. |
 | Lab lifecycle | `DockerLabManager` validates the manifest-selected Compose file, resets with `down -v`, starts with `--wait`, and cleans up in a `finally` path. |
 | Live graph | `LiveRunExecutor` binds the model to the planner/workers, one scoped tool, evidence store, and deterministic matcher. |
 | Validation | Reviewed SQLi observables confirm findings from grounded response evidence; unsupported classes are rejected. |
@@ -77,6 +77,9 @@ worker requests omit reasoning effort so the model provider default remains in e
 The adapter routes planner requests through the Responses API, required by `gpt-5.4`
 when function tools are combined with nonzero reasoning effort. Worker requests remain
 on Chat Completions and omit the effort field.
+The planner uses `model_id`; both HTTP and Browser workers use `worker_model_id`, which
+falls back to `model_id` when unset. Model usage records the actual model selected for
+each invocation, and report versions record both configured IDs.
 The scripted double does not simulate a complete agent or enforce timeouts. Tools take
 one typed HTTP request or one browser-action sequence and return evidence references.
 Port methods do not themselves implement dispatch or policy.
@@ -525,6 +528,11 @@ The interpretation explanation explicitly reports input-reflection status and wh
 table and column names were found, including `none` when absent. Reflection checks
 compare the submitted task inputs and prepared URL/form body against current evidence
 and distinguish exact, encoded, mutated, absent, unobserved, and not-applicable cases.
+The structured result also includes an evidence basis. A positive assessment is valid
+only for rendered result data, a materially changed state, a relevant error, or
+metadata; reflection-only and no-change results are rejected as invalid positive
+assessments before commit. Prior-action memory preserves the accepted basis so later
+planner calls can distinguish reflected input from objective evidence.
 Interpretation may cite only evidence listed in the current task's tool result.
 Dependency-linked prior observations are comparison context: they cannot be repeated in
 `evidence_ids` or `observation_spans`, and comparisons must be described in the

@@ -104,11 +104,23 @@ def test_component_validation_reference_must_resolve(deployment_file: Path) -> N
 def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
     configuration = inspect_configuration(deployment_file).configuration
     assert configuration.schema_version == "2"
-    assert configuration.versions.prompt_revision == "live-v8"
+    assert configuration.versions.prompt_revision == "live-v9"
     assert configuration.model.tokenizer == "utf8-byte-ceiling-v1"
     assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
     assert configuration.model.structured_output == "function_calling"
     assert configuration.model.planner_reasoning_effort == "medium"
+
+
+def test_worker_model_id_falls_back_to_planner_model(deployment_file: Path) -> None:
+    inspection = inspect_configuration(deployment_file.parent / "deployment.live.example.toml")
+    configuration = inspection.configuration.model
+    assert configuration.model_id == "gpt-5.4"
+    assert configuration.worker_model_id == "gpt-4o"
+    assert configuration.effective_worker_model_id == "gpt-4o"
+    fallback = configuration.model_copy(
+        update={"model_id": "planner-model", "worker_model_id": None}
+    )
+    assert fallback.effective_worker_model_id == "planner-model"
 
 
 @pytest.mark.parametrize("effort", ["none", "low", "medium", "high", "xhigh"])

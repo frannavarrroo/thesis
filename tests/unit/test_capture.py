@@ -192,6 +192,7 @@ def setup_graph(
                 {
                     "task_id": "task-1",
                     "assessment": "inconclusive",
+                    "evidence_basis": "no_change",
                     "evidence_ids": ["e-1"],
                     "explanation": "offline assessment",
                     **(interpretation_fields or {}),

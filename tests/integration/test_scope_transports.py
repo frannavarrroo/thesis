@@ -468,6 +468,7 @@ def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
                                 {
                                     "task_id": f"task-{index}",
                                     "assessment": "inconclusive",
+                                    "evidence_basis": "no_change",
                                     "evidence_ids": [],
                                     "explanation": "session fixture",
                                 }
@@ -955,6 +956,7 @@ def test_live_graph_template_authorization(deployment_file: Path, case: str) -> 
                         {
                             "task_id": "task-1",
                             "assessment": "inconclusive",
+                            "evidence_basis": "no_change",
                             "evidence_ids": [],
                             "explanation": "Fixture checked",
                         }

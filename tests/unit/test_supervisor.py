@@ -241,6 +241,7 @@ def models(tasks: int = 1, *, browser: bool = False) -> tuple[ScriptedModel, Scr
                     {
                         "task_id": f"task-{index}",
                         "assessment": "inconclusive",
+                        "evidence_basis": "no_change",
                         "evidence_ids": [],
                         "explanation": "offline",
                     }

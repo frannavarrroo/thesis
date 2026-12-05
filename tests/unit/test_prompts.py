@@ -223,11 +223,11 @@ def test_long_history_keeps_only_last_six_planner_messages(deployment_file: Path
 
 def test_oversized_history_trims_oldest_message_first(deployment_file: Path) -> None:
     state = append_history(fresh(deployment_file), 11, padding=50)
-    bounded = with_limit(state, 8500)
+    bounded = with_limit(state, 8600)
     messages = build_planner_messages(bounded, "invocation-1")
     payload = json.loads(messages[1].content)
     history = payload["untrusted_data"]["planner_history"]
-    assert planner_prompt_tokens(messages) <= 8500
+    assert planner_prompt_tokens(messages) <= 8600
     assert [item["message_id"] for item in history["messages"]] == ["history-planner-message-10"]
     assert history["omitted"] == 10
 
@@ -240,6 +240,7 @@ def prior_task_state(deployment_file: Path, *, explanation: str = "ASSESSMENT_MA
     assessment = WorkerResult(
         task_id="task-1",
         assessment="inconclusive",
+        evidence_basis="no_change",
         evidence_ids=("evidence-1",),
         explanation=explanation,
     )
@@ -419,6 +420,7 @@ def test_malicious_target_and_model_content_is_untrusted(deployment_file: Path) 
     assert prior["outcome"] == {
         "status": "completed",
         "assessment": "inconclusive",
+        "evidence_basis": "no_change",
         "error_code": None,
         "interruption_reason": None,
     }

@@ -37,6 +37,15 @@ class Assessment(StrEnum):
     INCONCLUSIVE = "inconclusive"
 
 
+class EvidenceBasis(StrEnum):
+    RESULT_DATA = "result_data"
+    STATE_CHANGE = "state_change"
+    ERROR = "error"
+    METADATA = "metadata"
+    REFLECTION_ONLY = "reflection_only"
+    NO_CHANGE = "no_change"
+
+
 class FindingStatus(StrEnum):
     SUSPECTED = "suspected"
     CONFIRMED = "confirmed"

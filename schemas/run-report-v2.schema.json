@@ -145,6 +145,18 @@
       "title": "CaptureCoverage",
       "type": "object"
     },
+    "EvidenceBasis": {
+      "enum": [
+        "result_data",
+        "state_change",
+        "error",
+        "metadata",
+        "reflection_only",
+        "no_change"
+      ],
+      "title": "EvidenceBasis",
+      "type": "string"
+    },
     "EvidenceMetadata": {
       "additionalProperties": false,
       "properties": {
@@ -1062,6 +1074,18 @@
           "minLength": 1,
           "title": "Tokenizer",
           "type": "string"
+        },
+        "worker_model_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Worker Model Id"
         }
       },
       "required": [
@@ -1069,6 +1093,7 @@
         "deployment",
         "provider",
         "model_id",
+        "worker_model_id",
         "mutable_alias",
         "tokenizer",
         "prompt_truncation",
@@ -1530,6 +1555,9 @@
         "assessment": {
           "$ref": "#/$defs/Assessment"
         },
+        "evidence_basis": {
+          "$ref": "#/$defs/EvidenceBasis"
+        },
         "evidence_ids": {
           "items": {
             "minLength": 1,
@@ -1560,6 +1588,7 @@
       "required": [
         "task_id",
         "assessment",
+        "evidence_basis",
         "evidence_ids",
         "explanation"
       ],

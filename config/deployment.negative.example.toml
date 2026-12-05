@@ -18,6 +18,7 @@ cancellation_grace_seconds = 10.0
 [model]
 provider = "openai-compatible"
 model_id = "gpt-5.4"
+worker_model_id = "gpt-4o"
 base_url = "https://api.openai.com/v1"
 mutable_alias = true
 tokenizer = "utf8-byte-ceiling-v1"
@@ -33,7 +34,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "live-v8"
+prompt_revision = "live-v9"
 tool_schema_revision = "1"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

@@ -17,6 +17,7 @@ cancellation_grace_seconds = 5.0
 
 [model]
 # Provider, model_id, and credential_reference are intentionally unset.
+worker_model_id = "gpt-4o"
 tokenizer = "utf8-byte-ceiling-v1"
 truncation_algorithm = "drop-oldest-items-v1"
 parameters = {}
@@ -30,7 +31,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "live-v8"
+prompt_revision = "live-v9"
 tool_schema_revision = "1"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

@@ -5,7 +5,14 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, JsonValue, StringConstraints, model_validator
 
 from ctf_harness.contracts.base import Counter, Identifier, Record, Sha256
-from ctf_harness.contracts.enums import Assessment, Phase, TaskStatus, VulnerabilityClass, Worker
+from ctf_harness.contracts.enums import (
+    Assessment,
+    EvidenceBasis,
+    Phase,
+    TaskStatus,
+    VulnerabilityClass,
+    Worker,
+)
 from ctf_harness.contracts.evidence import EvidenceReference
 
 PlannerReasoning = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -95,8 +102,18 @@ class WorkerResult(Record):
     observation_spans: tuple[EvidenceReference, ...] = ()
     task_id: Identifier
     assessment: Assessment
+    evidence_basis: EvidenceBasis
     evidence_ids: tuple[Identifier, ...]
     explanation: Identifier
+
+    @model_validator(mode="after")
+    def positive_requires_non_reflection_evidence(self) -> Self:
+        if self.assessment == Assessment.POSITIVE and self.evidence_basis in {
+            EvidenceBasis.REFLECTION_ONLY,
+            EvidenceBasis.NO_CHANGE,
+        }:
+            raise ValueError("positive assessment requires non-reflection evidence")
+        return self
 
 
 class TaskRecord(Record):

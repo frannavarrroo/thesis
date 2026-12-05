@@ -137,6 +137,8 @@ def test_every_termination_reason_builds_one_report(
     assert len(report.policy_denials) == 1
     assert report.errors[0].code == "adapter_failed"
     assert report.diagnostic_code == "adapter_failed"
+    assert report.versions.model_id is None
+    assert report.versions.worker_model_id == "gpt-4o"
     assert report.conclusion.flag_found is False
     assert report.conclusion.confirmed_finding_ids == ()
     assert report.conclusion.inconclusive

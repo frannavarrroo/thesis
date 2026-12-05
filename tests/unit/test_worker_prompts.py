@@ -384,6 +384,12 @@ def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
     assert "column_names=<found:name1,name2|none>" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "Do not omit a label" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "SQL keywords are intact in the reflection" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert '"evidence_basis": "result_data|state_change|error|metadata' in (
+        WORKER_INTERPRET_SYSTEM_PROMPT
+    )
+    assert "reflection_only" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "positive result requires the" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "Never return `assessment=positive`" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "submit_form" not in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "SQLiOutput" not in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "proposed_blacklist" not in WORKER_INTERPRET_SYSTEM_PROMPT
@@ -499,14 +505,14 @@ def test_oversized_interpret_evidence_is_trimmed_and_marked(deployment_file: Pat
             evidence_index=(metadata,),
             execution_events=(event("event-result", "invocation-result", "tool", "task-1"),),
         ),
-        8000,
+        9100,
     )
     store = InMemoryEvidenceStore()
     store.append(EvidenceWrite(metadata=metadata, content=content))
     messages = build_worker_messages(state, "worker_interpret", "invocation-1", store)
     payload = json.loads(messages[1].content)
     evidence = payload["untrusted_data"]["tool_evidence"]
-    assert prompt_tokens(messages) <= 8000
+    assert prompt_tokens(messages) <= 9100
     assert evidence["omitted"] == 0
     assert len(evidence["items"]) == 1
     assert evidence["items"][0]["truncated"] is True

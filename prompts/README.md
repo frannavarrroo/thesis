@@ -1,7 +1,7 @@
 # Prompt assets
 
 Planner and worker prompts are implemented as code in `ctf_harness.prompts` with the
-shared bundle revision `live-v8`. Trusted system instructions are static;
+shared bundle revision `live-v9`. Trusted system instructions are static;
 controller facts are separated from target/model-derived `untrusted_data` in the user
 message.
 
@@ -48,3 +48,7 @@ evidence-span schema. `explanation` must explicitly report `reflection`, `table_
 mutated, absent, not observed, and not applicable states. The worker compares the
 submitted task inputs with the recorded URL or form body and reports how that input
 appears in current-task evidence.
+
+The structured worker result includes `evidence_basis`. Positive assessments require
+`result_data`, `state_change`, `error`, or `metadata`. Input echo classified as
+`reflection_only`, and no-change responses, cannot support a positive assessment.
