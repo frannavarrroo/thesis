@@ -189,27 +189,37 @@ def level_flow(
 
 
 @pytest.mark.parametrize(
-    ("challenge", "target_url", "expected_flag"),
+    ("challenge", "target_url", "expected_flag", "expected_lab_id", "expected_templates"),
     [
         (
             "lab1",
             "http://172.30.1.10/hms/admin/",
             "FAMAF{tHE_aDmIn_AccOunT_shOUld_StAy_sAfE}",
+            "sql-lab1-admin",
+            ("lab1-admin-read", "lab1-admin-login", "lab1-dashboard-read"),
         ),
         (
             "lab2",
             "http://172.30.2.10/level1.php",
             "FAMAF{ok_yoU_diD_LeaRn_someThing}",
+            "sql-lab2-level1",
+            ("lab2-level1",),
         ),
         (
             "lab3",
             "http://172.30.2.10/level3.php",
             "FAMAF{tHIs_wAS_NOT_an_EasY_TASk}",
+            "sql-lab3-level3",
+            ("lab3-level3",),
         ),
     ],
 )
 def test_reviewed_sqli_docker_challenges(
-    challenge: str, target_url: str, expected_flag: str
+    challenge: str,
+    target_url: str,
+    expected_flag: str,
+    expected_lab_id: str,
+    expected_templates: tuple[str, ...],
 ) -> None:
     deployment_file = ROOT / "config/deployment.live.example.toml"
     inspection = inspect_configuration(deployment_file)
@@ -221,6 +231,10 @@ def test_reviewed_sqli_docker_challenges(
             flag_regex=r"FAMAF\{[^}]+\}",
         ),
         inspection,
+    )
+    assert state.config.lab_id == expected_lab_id
+    assert tuple(template.template_id for template in state.config.action_templates) == (
+        expected_templates
     )
     docker = manager(inspection, deployment_file, state)
 

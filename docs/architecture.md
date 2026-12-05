@@ -38,7 +38,7 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 
 | Module boundary | Responsibility |
 | --- | --- |
-| Model provider | `OpenAICompatibleModel` uses `ChatOpenAI.with_structured_output`, stage-specific Pydantic schemas, no retries, explicit timeouts/output limits, and runtime-only credentials. |
+| Model provider | `OpenAICompatibleModel` uses `ChatOpenAI.with_structured_output`, stage-specific Pydantic schemas and planner reasoning effort, no retries, explicit timeouts/output limits, and runtime-only credentials. |
 | Lab lifecycle | `DockerLabManager` validates the manifest-selected Compose file, resets with `down -v`, starts with `--wait`, and cleans up in a `finally` path. |
 | Live graph | `LiveRunExecutor` binds the model to the planner/workers, one scoped tool, evidence store, and deterministic matcher. |
 | Validation | Reviewed SQLi observables confirm findings from grounded response evidence; unsupported classes are rejected. |
@@ -72,9 +72,14 @@ envelope to preserve the existing flat planner wire shape. Schema-guided mode us
 keys; local Pydantic parsing enforces the selected stage schema. If parsing fails, the
 adapter returns the raw model content so the controller can retain and reject it as
 `invalid_output`. Controller validation remains mandatory after provider parsing. The
-scripted double does not simulate a complete agent or enforce timeouts. Tools take one
-typed HTTP request or one browser-action sequence and return evidence references. Port
-methods do not themselves implement dispatch or policy.
+planner request carries `planner_reasoning_effort` from deployment configuration;
+worker requests omit reasoning effort so the model provider default remains in effect.
+The adapter routes planner requests through the Responses API, required by `gpt-5.4`
+when function tools are combined with nonzero reasoning effort. Worker requests remain
+on Chat Completions and omit the effort field.
+The scripted double does not simulate a complete agent or enforce timeouts. Tools take
+one typed HTTP request or one browser-action sequence and return evidence references.
+Port methods do not themselves implement dispatch or policy.
 
 ## Offline graph ownership (AR-01)
 
@@ -128,8 +133,9 @@ complete `model_request` and `model_response` events. Failed nodes emit
 Node summaries contain phase/objective, active-task details, prepared tool
 specification, tool result, assessment, counters, evidence IDs, flag count,
 routing signal, and termination state. They exclude the complete configuration and
-serialized conversation. Model request events include all bounded system/user
-messages; model response events include complete content and usage metadata.
+serialized conversation. Model request events include the schema, effective reasoning
+effort, and all bounded system/user messages; model response events include complete
+content and usage metadata.
 
 The CLI's `--debug-stream` option renders events as a chat-style transcript to
 stderr and flushes each block. Full model messages appear as `SYSTEM`, `USER`, and
@@ -295,12 +301,15 @@ recursion limit is separate from the explicitly defined node-start counter.
 ## State and trust
 
 - `RunInputs` contains only the three run inputs. `RunConfiguration` associates them
-  with the inspected deployment, origin, lab revision, and file hashes.
+  with the inspected deployment, origin, lab revision, selected action templates,
+  and file hashes. A shared origin selects one lab by exact target-path matching;
+  ambiguous, unmatched, or duplicate shared-origin paths are rejected.
 - `RunState` holds the fields from the revised requirements, with zero counters,
   empty ledgers, and explicit null initial control fields. `initial_state` matches
-  the target to a registered origin but does not compile regexes or start execution.
-  Execution callers must use `preflight_run`, which revalidates inputs and completes
-  bounded regex checking before returning initialized state.
+  the target to a registered origin and, for shared origins, one lab by target path.
+  It does not compile regexes or start execution. Execution callers must use
+  `preflight_run`, which revalidates inputs and completes bounded regex checking
+  before returning initialized state.
 - Planner outputs propose a task or exhaustion. Prepare outputs contain exactly one
   discriminated tool specification; interpret outputs contain an assessment.
   None exposes protected counter, configuration, or evidence-index fields.
@@ -454,6 +463,12 @@ to use the requested target path for initial reconnaissance, then select any ena
 template justified by prior evidence. It receives the user-supplied flag regex as a
 controller-owned success condition; expected flags remain evaluator-only. A
 successful reconnaissance task is explicitly not run completion.
+The static planner instructions use Markdown sections for reasoning, tactical
+selection, reconnaissance, SQL injection, filter evidence, actionability and retries,
+output shape, and hard rules. Guidance is limited to the current one-task
+reviewed-template architecture; it does not assume arbitrary script execution,
+unsupported vulnerability classes, FIG facts, multi-intent output, or a local SQL
+syntax-validation tool.
 Untrusted data contains any active task/result, the latest
 worker result, a catalogue of prior action fingerprints and outcomes, evidence-linked
 observations/hypotheses/findings, and planner conversation.
@@ -501,7 +516,15 @@ response/DOM excerpts from that task's evidence. Evidence prefixes are trimmed t
 the same byte ceiling and marked when shortened or omitted. Each excerpt also reports
 full and displayed character counts plus a bounded deterministic HTML outline of
 titles, headings, forms, inputs, and links with exact character offsets. The worker
-is instructed to prefer relevant outline spans over meta, CSS, and script boilerplate.
+is instructed to treat the outline as a hint rather than an allowlist and to inspect
+the retained text when relevant values are absent from the outline. Database,
+schema, table, and column names discovered in tool output must be copied into
+observation spans; they are not generic boilerplate. Workers group adjacent names
+into a contiguous result span when possible instead of stopping at a result count.
+The interpretation explanation explicitly reports input-reflection status and whether
+table and column names were found, including `none` when absent. Reflection checks
+compare the submitted task inputs and prepared URL/form body against current evidence
+and distinguish exact, encoded, mutated, absent, unobserved, and not-applicable cases.
 Interpretation may cite only evidence listed in the current task's tool result.
 Dependency-linked prior observations are comparison context: they cannot be repeated in
 `evidence_ids` or `observation_spans`, and comparisons must be described in the

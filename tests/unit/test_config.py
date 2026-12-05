@@ -11,6 +11,13 @@ from ctf_harness.config import (
     configuration_path,
     inspect_configuration,
 )
+from ctf_harness.contracts.labs import ActionTemplate
+from ctf_harness.contracts.run import RunInputs, initial_state
+from ctf_harness.contracts.tasks import HTTPRequest
+from ctf_harness.scope import PolicyViolation
+from ctf_harness.template_policy import authorize_action
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_inspection_hashes_exact_inputs_without_creating_outputs(deployment_file: Path) -> None:
@@ -97,10 +104,36 @@ def test_component_validation_reference_must_resolve(deployment_file: Path) -> N
 def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
     configuration = inspect_configuration(deployment_file).configuration
     assert configuration.schema_version == "2"
-    assert configuration.versions.prompt_revision == "live-v5"
+    assert configuration.versions.prompt_revision == "live-v8"
     assert configuration.model.tokenizer == "utf8-byte-ceiling-v1"
     assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
     assert configuration.model.structured_output == "function_calling"
+    assert configuration.model.planner_reasoning_effort == "medium"
+
+
+@pytest.mark.parametrize("effort", ["none", "low", "medium", "high", "xhigh"])
+def test_planner_reasoning_effort_accepts_supported_values(
+    deployment_file: Path, effort: str
+) -> None:
+    model = inspect_configuration(deployment_file).configuration.model.model_dump()
+    model["planner_reasoning_effort"] = effort
+    assert ModelConfiguration.model_validate(model).planner_reasoning_effort == effort
+
+
+def test_planner_reasoning_effort_defaults_to_medium(deployment_file: Path) -> None:
+    model = inspect_configuration(deployment_file).configuration.model.model_dump()
+    del model["planner_reasoning_effort"]
+    assert ModelConfiguration.model_validate(model).planner_reasoning_effort == "medium"
+
+
+@pytest.mark.parametrize("value", ["minimal", "max", "HIGH", "", None])
+def test_planner_reasoning_effort_rejects_unknown_values(
+    deployment_file: Path, value: object
+) -> None:
+    model = inspect_configuration(deployment_file).configuration.model.model_dump()
+    model["planner_reasoning_effort"] = value
+    with pytest.raises(ValidationError):
+        ModelConfiguration.model_validate(model)
 
 
 @pytest.mark.parametrize(
@@ -126,3 +159,93 @@ def test_structured_output_requires_function_calling(deployment_file: Path, valu
     model["structured_output"] = value
     with pytest.raises(ValidationError):
         ModelConfiguration.model_validate(model)
+
+
+def test_shared_origin_selects_lab_by_target_path() -> None:
+    inspection = inspect_configuration(ROOT / "config/deployment.live.example.toml")
+    assert [lab.lab_id for lab in inspection.labs] == [
+        "sql-lab1-admin",
+        "sql-lab2-level1",
+        "sql-lab3-level3",
+    ]
+    compose_paths = [
+        identity.path
+        for identity in inspection.files
+        if identity.path.endswith("labs/v1/sqli-levels/docker-compose.yml")
+    ]
+    assert len(compose_paths) == 1
+
+    expected = {
+        "http://172.30.2.10/level1.php": ("sql-lab2-level1", "lab2-level1"),
+        "http://172.30.2.10/level3.php": ("sql-lab3-level3", "lab3-level3"),
+    }
+    for run_id, (target_url, (lab_id, template_id)) in enumerate(expected.items(), start=1):
+        state = initial_state(
+            f"shared-origin-{run_id}",
+            RunInputs(target_url=target_url, max_iterations=5, flag_regex="FLAG"),
+            inspection,
+        )
+        assert state.config.lab_id == lab_id
+        assert [template.template_id for template in state.config.action_templates] == [template_id]
+
+
+def test_unmatched_shared_origin_path_is_rejected() -> None:
+    inspection = inspect_configuration(ROOT / "config/deployment.live.example.toml")
+    with pytest.raises(ValueError, match="target path is not registered"):
+        initial_state(
+            "shared-origin-unmatched",
+            RunInputs(
+                target_url="http://172.30.2.10/not-reviewed.php",
+                max_iterations=5,
+                flag_regex="FLAG",
+            ),
+            inspection,
+        )
+
+
+def test_lab2_selection_cannot_authorize_level3() -> None:
+    inspection = inspect_configuration(ROOT / "config/deployment.live.example.toml")
+    state = initial_state(
+        "shared-origin-policy",
+        RunInputs(
+            target_url="http://172.30.2.10/level1.php",
+            max_iterations=5,
+            flag_regex="FLAG",
+        ),
+        inspection,
+    )
+    with pytest.raises(PolicyViolation, match="template_request_denied"):
+        authorize_action(
+            state.config.action_templates[0],
+            HTTPRequest(
+                kind="http",
+                method="GET",
+                url="http://172.30.2.10/level3.php?q=test",
+                headers={},
+            ),
+            state.config.target_origin,
+        )
+
+
+def test_shared_origin_paths_must_be_disjoint(deployment_file: Path) -> None:
+    deployment_file.write_text(
+        deployment_file.read_text().replace(
+            'lab_manifests = ["../manifests/labs/example.json"]',
+            "lab_manifests = [\n"
+            '  "../manifests/labs/sqli-hms-admin.json",\n'
+            '  "../manifests/labs/sqli-lab2.json",\n'
+            '  "../manifests/labs/sqli-lab3.json",\n'
+            "]",
+        )
+    )
+    manifest_path = deployment_file.parent.parent / "manifests/labs/sqli-lab3.json"
+    manifest = json.loads(manifest_path.read_text())
+    template_data = manifest["action_templates"][0]
+    template_data["endpoint_paths"] = ["/level1.php"]
+    template_data["request_rules"][0]["path"] = "/level1.php"
+    template = ActionTemplate.model_validate(template_data)
+    manifest["template_reviews"][0]["template_sha256"] = template.review_digest()
+    manifest_path.write_text(json.dumps(manifest))
+
+    with pytest.raises(ValueError, match="duplicate target path for shared origin"):
+        inspect_configuration(deployment_file)

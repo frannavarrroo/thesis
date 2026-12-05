@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "lab_id": "sql-lab2-3-levels",
+  "lab_id": "sql-lab2-level1",
   "revision": "1",
   "target_origin": "http://172.30.2.10",
   "network_id": "v1-sqli-levels-internal",
@@ -55,59 +55,16 @@
           ]
         }
       ]
-    },
-    {
-      "template_id": "lab3-level3",
-      "revision": "1",
-      "description": "Query the reviewed level 3 SELECT-only search endpoint with arbitrary text.",
-      "methods": [
-        "GET"
-      ],
-      "endpoint_paths": [
-        "/level3.php"
-      ],
-      "parameter_constraints": {
-        "arbitrary_query": [
-          "q"
-        ],
-        "max_value_length": 4096
-      },
-      "browser_steps": [],
-      "expected_side_effects": [
-        "request_counters"
-      ],
-      "review_reference": "v1 SQLi review: lab3 level3",
-      "enabled": true,
-      "request_rules": [
-        {
-          "method": "GET",
-          "path": "/level3.php",
-          "arbitrary_query": [
-            "q"
-          ]
-        }
-      ]
     }
   ],
   "template_reviews": [
     {
-      "lab_id": "sql-lab2-3-levels",
+      "lab_id": "sql-lab2-level1",
       "lab_revision": "1",
       "template_id": "lab2-level1",
       "template_revision": "1",
       "review_reference": "v1 SQLi review: lab2 level1",
       "template_sha256": "b3e0bcf304bf0ca096a2035c85ee6bf26cf0fc0ddb5713d9a21fa8bcef91c76c",
-      "incidental_effects": [
-        "request_counters"
-      ]
-    },
-    {
-      "lab_id": "sql-lab2-3-levels",
-      "lab_revision": "1",
-      "template_id": "lab3-level3",
-      "template_revision": "1",
-      "review_reference": "v1 SQLi review: lab3 level3",
-      "template_sha256": "f24b88c2b3e6f6270a60ac731dacc7fa15cae7f9eb83e0c24222af7b6ff803fa",
       "incidental_effects": [
         "request_counters"
       ]
@@ -119,12 +76,6 @@
       "description": "Exact reviewed lab level 1 flag appears in response evidence.",
       "evidence_kind": "response_body",
       "expected": "FAMAF{ok_yoU_diD_LeaRn_someThing}"
-    },
-    {
-      "observable_id": "lab3-level3-flag",
-      "description": "Exact reviewed lab level 3 flag appears in response evidence.",
-      "evidence_kind": "response_body",
-      "expected": "FAMAF{tHIs_wAS_NOT_an_EasY_TASk}"
     }
   ],
   "validation_procedures": [
@@ -141,34 +92,20 @@
       "confirmation_rule": "matching evidence comes from the reviewed SQLi task",
       "refutation_rule": "no matching reviewed evidence",
       "inconclusive_rule": "insufficient retained evidence"
-    },
-    {
-      "procedure_id": "lab3-level3-sqli-validation",
-      "revision": "1",
-      "preconditions": [],
-      "action_template_ids": [
-        "lab3-level3"
-      ],
-      "observable_ids": [
-        "lab3-level3-flag"
-      ],
-      "confirmation_rule": "matching evidence comes from the reviewed SQLi task",
-      "refutation_rule": "no matching reviewed evidence",
-      "inconclusive_rule": "insufficient retained evidence"
     }
   ],
   "procedures": [
     {
-      "procedure_id": "levels-docker-reset",
+      "procedure_id": "lab2-docker-reset",
       "revision": "1",
-      "description": "Compose down -v and recreate from reviewed fixtures."
+      "description": "Compose down -v and recreate the reviewed lab2 fixture."
     },
     {
-      "procedure_id": "levels-docker-ready",
+      "procedure_id": "lab2-docker-ready",
       "revision": "1",
-      "description": "Compose wait and service health checks pass."
+      "description": "Compose wait and lab2 service health checks pass."
     }
   ],
-  "reset_procedure_id": "levels-docker-reset",
-  "initial_state_procedure_id": "levels-docker-ready"
+  "reset_procedure_id": "lab2-docker-reset",
+  "initial_state_procedure_id": "lab2-docker-ready"
 }

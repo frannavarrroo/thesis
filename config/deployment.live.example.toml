@@ -1,7 +1,8 @@
 schema_version = "2"
 lab_manifests = [
   "../manifests/labs/sqli-hms-admin.json",
-  "../manifests/labs/sqli-levels.json",
+  "../manifests/labs/sqli-lab2.json",
+  "../manifests/labs/sqli-lab3.json",
 ]
 component_catalogue = "../catalogues/components.example.json"
 artifact_directory = "../artifacts"
@@ -27,6 +28,7 @@ mutable_alias = true
 tokenizer = "utf8-byte-ceiling-v1"
 truncation_algorithm = "drop-oldest-items-v1"
 structured_output = "function_calling"
+planner_reasoning_effort = "medium"
 parameters = {}
 credential_reference = "env:OPENAI_API_KEY"
 
@@ -36,7 +38,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "live-v5"
+prompt_revision = "live-v8"
 tool_schema_revision = "1"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

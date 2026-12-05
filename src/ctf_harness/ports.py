@@ -17,6 +17,7 @@ from ctf_harness.contracts.evidence import (
     RequestAttempt,
     RequestRecord,
 )
+from ctf_harness.contracts.model import ReasoningEffort
 from ctf_harness.contracts.regex import RegexMetadata
 from ctf_harness.contracts.session import SessionContextSnapshot
 from ctf_harness.contracts.tasks import ToolResult, ToolSpecification
@@ -30,6 +31,7 @@ class ModelRequest(Record):
     output_schema_id: Identifier
     timeout_seconds: PositiveSeconds
     max_output_tokens: PositiveInt
+    reasoning_effort: ReasoningEffort | None = None
 
 
 class ModelResponse(Record):

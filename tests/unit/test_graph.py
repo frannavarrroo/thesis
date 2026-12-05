@@ -27,8 +27,18 @@ from ctf_harness.testing.scripted_model import ScriptedModel
 from ctf_harness.testing.scripted_tool import ScriptedTool
 
 
-def fresh(deployment_file: Path, maximum: int = 30, input_tokens: int | None = None) -> RunState:
+def fresh(
+    deployment_file: Path,
+    maximum: int = 30,
+    input_tokens: int | None = None,
+    planner_reasoning_effort: str = "medium",
+) -> RunState:
     inspection = inspect_configuration(deployment_file)
+    model = inspection.configuration.model.model_copy(
+        update={"planner_reasoning_effort": planner_reasoning_effort}
+    )
+    deployment = inspection.configuration.model_copy(update={"model": model})
+    inspection = inspection.model_copy(update={"configuration": deployment})
     if input_tokens is not None:
         limits = inspection.configuration.limits.model_copy(
             update={"model_input_tokens": input_tokens}
@@ -42,6 +52,20 @@ def fresh(deployment_file: Path, maximum: int = 30, input_tokens: int | None = N
         ),
         inspection,
     )
+
+
+def test_planner_reasoning_effort_configuration_does_not_affect_workers(
+    deployment_file: Path,
+) -> None:
+    executor, planner, http, _, _ = executor_for(
+        [response(proposal().model_dump_json()), exhausted()],
+        [preparation(1), interpretation(1)],
+        tools=[result(1)],
+    )
+    state = asyncio.run(executor.run(fresh(deployment_file, planner_reasoning_effort="high")))
+    assert state.termination_reason == TerminationReason.TASK_EXHAUSTED
+    assert all(call.reasoning_effort == "high" for call in planner.calls)
+    assert all(call.reasoning_effort is None for call in http.calls)
 
 
 def proposal(worker: Worker = Worker.HTTP, phase: Phase = Phase.RECONNAISSANCE) -> PlanTask:
@@ -188,9 +212,11 @@ def test_full_cycle_trace(worker: Worker, deployment_file: Path) -> None:
     assert len(http.calls) == (2 if worker == Worker.HTTP else 0)
     assert len(browser.calls) == (2 if worker == Worker.BROWSER else 0)
     assert len(planner.calls) == 2
+    assert all(call.reasoning_effort == "medium" for call in planner.calls)
     assert len(tool.calls) == tool.close_calls == 1
     assert tool.calls[0].specification.kind == ("http" if worker == Worker.HTTP else "browser")
     assigned = http if worker == Worker.HTTP else browser
+    assert all(call.reasoning_effort is None for call in assigned.calls)
     prepare_data = json.loads(assigned.calls[0].messages[-1].content)
     interpret_data = json.loads(assigned.calls[1].messages[-1].content)
     assert prepare_data["untrusted_data"]["stage"] == "worker_prepare"
@@ -231,6 +257,7 @@ def test_debug_stream_emits_node_and_model_events(deployment_file: Path) -> None
     ]
     request = next(event for event in events if event.event_type == "model_request")
     assert request.payload["schema_id"] == "PlannerDecision"
+    assert request.payload["reasoning_effort"] == "medium"
     messages = request.payload["messages"]
     assert isinstance(messages, list) and len(messages) == 2
     response = next(event for event in events if event.event_type == "model_response")
@@ -493,7 +520,7 @@ def test_context_overflow_prevents_second_planner_model_call(deployment_file: Pa
         [preparation(1), interpretation(1, explanation="X" * 5000)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=6000)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=9000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 5
@@ -506,12 +533,12 @@ def test_context_overflow_prevents_second_planner_model_call(deployment_file: Pa
 def test_context_overflow_prevents_worker_prepare_model_call(
     deployment_file: Path,
 ) -> None:
-    oversized = proposal().model_copy(update={"objective": "X" * 5000})
+    oversized = proposal().model_copy(update={"objective": "X" * 8000})
     executor, planner, http, _, tool = executor_for(
         [response(oversized.model_dump_json())],
         [preparation(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=6000)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=9000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 2
@@ -543,7 +570,7 @@ def test_context_overflow_prevents_worker_interpret_model_call(
         [huge_preparation, interpretation(1)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=6000)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=9000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 4

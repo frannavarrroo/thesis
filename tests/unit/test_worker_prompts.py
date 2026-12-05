@@ -160,7 +160,7 @@ def test_prepare_prompt_has_mandatory_trusted_and_untrusted_fields(
     assert payload["budget"] == {
         "tokenizer": "utf8-byte-ceiling-v1",
         "truncation_algorithm": "drop-oldest-items-v1",
-        "input_tokens": 8192,
+        "input_tokens": 16384,
     }
     trusted = payload["trusted_context"]
     assert set(trusted) == {
@@ -333,27 +333,61 @@ def test_prepare_and_interpret_have_distinct_tool_result_context(
 
 
 def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
-    assert "concrete nonempty" in PLANNER_SYSTEM_PROMPT
+    assert PLANNER_SYSTEM_PROMPT.startswith("# ROLE")
+    assert "## REASONING PROTOCOL" in PLANNER_SYSTEM_PROMPT
+    assert "## TACTICAL GUIDELINES" in PLANNER_SYSTEM_PROMPT
+    assert "## RECONNAISSANCE" in PLANNER_SYSTEM_PROMPT
+    assert "## SQL INJECTION" in PLANNER_SYSTEM_PROMPT
+    assert "## FILTER EVIDENCE" in PLANNER_SYSTEM_PROMPT
+    assert "## HARD RULES" in PLANNER_SYSTEM_PROMPT
+    assert "exactly one actionable task" in PLANNER_SYSTEM_PROMPT
     assert "evidence_dependencies" in PLANNER_SYSTEM_PROMPT
-    assert "exact same template, method, path, inputs, query, and form values" in (
-        PLANNER_SYSTEM_PROMPT
-    )
-    assert "Changing any payload or input creates a new action" in PLANNER_SYSTEM_PROMPT
+    assert "exact same" in PLANNER_SYSTEM_PROMPT
+    assert "Changing any payload or input" in PLANNER_SYSTEM_PROMPT
     assert "CURRENT STATE" in PLANNER_SYSTEM_PROMPT
     assert "BLOCKERS" in PLANNER_SYSTEM_PROMPT
     assert "STRATEGY SELECTION" in PLANNER_SYSTEM_PROMPT
     assert "INPUT DESIGN" in PLANNER_SYSTEM_PROMPT
     assert "FILTER EVIDENCE" in PLANNER_SYSTEM_PROMPT
-    assert "UNION SELECT NULL" in PLANNER_SYSTEM_PROMPT
+    assert "Identify table names" in PLANNER_SYSTEM_PROMPT
+    assert "Identify column names" in PLANNER_SYSTEM_PROMPT
+    assert "UNION SELECT 1, 2" in PLANNER_SYSTEM_PROMPT
     assert "form's action URL" in PLANNER_SYSTEM_PROMPT
-    assert "arbitrary scripts" in PLANNER_SYSTEM_PROMPT
-    assert "SSRF" in PLANNER_SYSTEM_PROMPT
-    assert "component exploits" in PLANNER_SYSTEM_PROMPT
-    assert "mysql_syntax_check" in PLANNER_SYSTEM_PROMPT
-    assert '"observation_spans":[]' in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "no local SQL-syntax validation tool is available" in PLANNER_SYSTEM_PROMPT
+    assert "mysql_syntax_check" not in PLANNER_SYSTEM_PROMPT
+    assert "SSRF" not in PLANNER_SYSTEM_PROMPT
+    assert "CVE" not in PLANNER_SYSTEM_PROMPT
+    assert "new_intents" not in PLANNER_SYSTEM_PROMPT
+    assert '"observation_spans": []' in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "0 <= start < end" in WORKER_INTERPRET_SYSTEM_PROMPT
-    assert "MUST refer only to evidence listed in" in WORKER_INTERPRET_SYSTEM_PROMPT
-    assert "comparison context only and MUST NOT be cited" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "MUST refer only to" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "evidence listed in `untrusted_data.tool_result.evidence_ids`" in (
+        WORKER_INTERPRET_SYSTEM_PROMPT
+    )
+    assert "comparison context only" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "MUST NOT be cited" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "Security-relevant discovered values MUST appear" in (WORKER_INTERPRET_SYSTEM_PROMPT)
+    assert "database, schema, table, and column names" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "outline is a hint, not an allowlist" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "durable planner memory" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "contiguous span covering the relevant result block" in (WORKER_INTERPRET_SYSTEM_PROMPT)
+    assert "Database and schema metadata names are not generic boilerplate" in (
+        WORKER_INTERPRET_SYSTEM_PROMPT
+    )
+    assert WORKER_INTERPRET_SYSTEM_PROMPT.startswith("# ROLE")
+    assert "## REQUIRED REVIEW ORDER" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "## REQUIRED EXPLANATION FORMAT" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "task.proposal.inputs" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "task.tool_specification" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "reflection=<exact|encoded|mutated|absent" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "table_names=<found:name1,name2|none>" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "column_names=<found:name1,name2|none>" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "Do not omit a label" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "SQL keywords are intact in the reflection" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "submit_form" not in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "SQLiOutput" not in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "proposed_blacklist" not in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "flag_retrieved" not in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "must appear as ?q=" in WORKER_PREPARE_SYSTEM_PROMPT
     assert "fixed query or form field" in WORKER_PREPARE_SYSTEM_PROMPT
     assert "application/x-www-form-urlencoded" in WORKER_PREPARE_SYSTEM_PROMPT
@@ -364,7 +398,9 @@ def test_interpret_prompt_contains_bounded_current_evidence(deployment_file: Pat
         b"<html><title>Admin Login</title>"
         b'<form action="/login" method="post">'
         b'<input type="text" name="username">'
-        b"</form></html>"
+        b"</form>"
+        b"<div>63 tables: CHARACTER_SETS unc_accounts web_level1_sqli</div>"
+        b"</html>"
     )
     digest = hashlib.sha256(content).hexdigest()
     metadata = EvidenceMetadata(
@@ -414,6 +450,9 @@ def test_interpret_prompt_contains_bounded_current_evidence(deployment_file: Pat
     assert item["character_count"] == len(content)
     assert item["excerpt_characters"] == len(content)
     assert item["text"] == content.decode()
+    for table_name in ("CHARACTER_SETS", "unc_accounts", "web_level1_sqli"):
+        assert table_name in item["text"]
+        assert all(table_name not in entry["label"] for entry in item["outline"])
     assert item["outline_omitted"] == 0
     assert [(entry["kind"], entry["label"]) for entry in item["outline"]] == [
         ("title", "Admin Login"),
@@ -460,14 +499,14 @@ def test_oversized_interpret_evidence_is_trimmed_and_marked(deployment_file: Pat
             evidence_index=(metadata,),
             execution_events=(event("event-result", "invocation-result", "tool", "task-1"),),
         ),
-        3700,
+        8000,
     )
     store = InMemoryEvidenceStore()
     store.append(EvidenceWrite(metadata=metadata, content=content))
     messages = build_worker_messages(state, "worker_interpret", "invocation-1", store)
     payload = json.loads(messages[1].content)
     evidence = payload["untrusted_data"]["tool_evidence"]
-    assert prompt_tokens(messages) <= 3700
+    assert prompt_tokens(messages) <= 8000
     assert evidence["omitted"] == 0
     assert len(evidence["items"]) == 1
     assert evidence["items"][0]["truncated"] is True

@@ -49,6 +49,15 @@ class OpenAICompatibleModel:
             base_url=configuration.base_url,
             timeout=limits.model_call_seconds,
             max_retries=0,
+            use_responses_api=False,
+        )
+        self.responses_chat = ChatOpenAI(
+            model=configuration.model_id,
+            api_key=cast(Any, api_key),
+            base_url=configuration.base_url,
+            timeout=limits.model_call_seconds,
+            max_retries=0,
+            use_responses_api=True,
         )
 
     @staticmethod
@@ -109,13 +118,16 @@ class OpenAICompatibleModel:
         schema = _OUTPUT_SCHEMAS.get(request.output_schema_id)
         if schema is None:
             raise ModelProviderError("model_output_schema_unknown")
-        structured = self.chat.with_structured_output(
-            schema,
-            method="function_calling",
-            strict=False,
-            include_raw=True,
-            max_tokens=request.max_output_tokens,
-        )
+        structured_kwargs: dict[str, Any] = {
+            "method": "function_calling",
+            "strict": False,
+            "include_raw": True,
+            "max_tokens": request.max_output_tokens,
+        }
+        if request.reasoning_effort is not None:
+            structured_kwargs["reasoning_effort"] = request.reasoning_effort
+        chat = self.responses_chat if request.reasoning_effort is not None else self.chat
+        structured = chat.with_structured_output(schema, **structured_kwargs)
         try:
             result = cast(
                 Any,

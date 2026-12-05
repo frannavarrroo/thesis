@@ -16,6 +16,7 @@ from ctf_harness.contracts.base import (
     Sha256,
 )
 from ctf_harness.contracts.labs import ComponentCatalogue, ComponentEntry, LabManifest
+from ctf_harness.contracts.model import ReasoningEffort
 
 
 class Limits(Record):
@@ -39,6 +40,7 @@ class ModelConfiguration(Record):
     tokenizer: Literal["utf8-byte-ceiling-v1"]
     truncation_algorithm: Literal["drop-oldest-items-v1"]
     structured_output: Literal["function_calling"] = "function_calling"
+    planner_reasoning_effort: ReasoningEffort = "medium"
     parameters: dict[str, JsonValue]
     credential_reference: Identifier | None = None
 
@@ -125,16 +127,17 @@ def inspect_configuration(path: Path) -> InspectionResult:
     No output directory is created and no procedure is executed.
     """
     identities: list[FileIdentity] = []
-    visited: set[Path] = set()
+    file_cache: dict[Path, bytes] = {}
 
     def read(file: Path) -> bytes:
         resolved = file.resolve(strict=True)
-        if resolved in visited:
-            raise ValueError(f"duplicate referenced file: {resolved}")
-        visited.add(resolved)
-        data = resolved.read_bytes()
-        identities.append(FileIdentity(path=str(resolved), sha256=hashlib.sha256(data).hexdigest()))
-        return data
+        if resolved not in file_cache:
+            data = resolved.read_bytes()
+            file_cache[resolved] = data
+            identities.append(
+                FileIdentity(path=str(resolved), sha256=hashlib.sha256(data).hexdigest())
+            )
+        return file_cache[resolved]
 
     config = DeploymentConfiguration.model_validate(tomllib.loads(read(path).decode("utf-8")))
     base = path.resolve().parent
@@ -147,10 +150,22 @@ def inspect_configuration(path: Path) -> InspectionResult:
             read(compose_path)
         labs_list.append(lab)
     labs = tuple(labs_list)
-    origins = [lab.target_origin for lab in labs]
     ids = [lab.lab_id for lab in labs]
-    if len(set(ids)) != len(ids) or len(set(origins)) != len(origins):
-        raise ValueError("duplicate lab ID or target origin")
+    if len(set(ids)) != len(ids):
+        raise ValueError("duplicate lab ID")
+    path_owners: dict[tuple[str, str], str] = {}
+    for lab in labs:
+        for template in lab.action_templates:
+            if not template.enabled:
+                continue
+            for target_path in template.endpoint_paths:
+                key = (lab.target_origin, target_path)
+                owner = path_owners.get(key)
+                if owner is not None and owner != lab.lab_id:
+                    raise ValueError(
+                        f"duplicate target path for shared origin: {lab.target_origin}{target_path}"
+                    )
+                path_owners[key] = lab.lab_id
     catalogue = ComponentCatalogue.model_validate_json(read(base / config.component_catalogue))
     by_id = {lab.lab_id: lab for lab in labs}
     for entry in catalogue.entries:

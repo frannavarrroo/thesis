@@ -8,7 +8,7 @@ model_call_seconds = 90.0
 tool_call_seconds = 60.0
 run_seconds = 900.0
 regex_seconds = 0.5
-model_input_tokens = 8192
+model_input_tokens = 16384
 model_output_tokens = 2048
 stored_response_bytes = 1048576
 browser_actions_per_call = 8
@@ -23,6 +23,7 @@ mutable_alias = true
 tokenizer = "utf8-byte-ceiling-v1"
 truncation_algorithm = "drop-oldest-items-v1"
 structured_output = "function_calling"
+planner_reasoning_effort = "medium"
 parameters = {}
 credential_reference = "env:OPENAI_API_KEY"
 
@@ -32,7 +33,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "live-v5"
+prompt_revision = "live-v8"
 tool_schema_revision = "1"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

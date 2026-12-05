@@ -1,6 +1,7 @@
 """Serializable run snapshots, separate from clients and browser resources."""
 
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 
@@ -384,9 +385,29 @@ def initial_state(run_id: str, inputs: RunInputs, inspection: InspectionResult) 
     validation, including bounded regex compilation.
     """
     origin = normalize_origin(inputs.target_url)
-    lab = next((item for item in inspection.labs if item.target_origin == origin), None)
-    if lab is None:
+    candidates = [item for item in inspection.labs if item.target_origin == origin]
+    if not candidates:
         raise ValueError(f"target origin is not registered: {origin}")
+    if len(candidates) == 1:
+        lab = candidates[0]
+    else:
+        target_path = urlsplit(inputs.target_url).path or "/"
+        matches = [
+            lab
+            for lab in candidates
+            if any(
+                target_path in template.endpoint_paths
+                for template in lab.action_templates
+                if template.enabled
+            )
+        ]
+        if not matches:
+            raise ValueError(
+                f"target path is not registered for shared origin: {origin}{target_path}"
+            )
+        if len(matches) != 1:
+            raise ValueError(f"target path selects multiple labs for shared origin: {target_path}")
+        lab = matches[0]
     config = RunConfiguration(
         inputs=inputs,
         target_origin=origin,

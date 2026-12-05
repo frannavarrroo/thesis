@@ -1,0 +1,111 @@
+{
+  "schema_version": "1",
+  "lab_id": "sql-lab3-level3",
+  "revision": "1",
+  "target_origin": "http://172.30.2.10",
+  "network_id": "v1-sqli-levels-internal",
+  "ssrf": {
+    "available": false,
+    "allowed_destinations": [],
+    "enforcement_procedure_id": null
+  },
+  "supported_vulnerability_classes": [
+    "reconnaissance",
+    "sqli"
+  ],
+  "docker": {
+    "compose_file": "../../labs/v1/sqli-levels/docker-compose.yml",
+    "project_prefix": "ctf-v1-levels",
+    "services": [
+      "database",
+      "web"
+    ],
+    "health_path": "/",
+    "startup_seconds": 180
+  },
+  "action_templates": [
+    {
+      "template_id": "lab3-level3",
+      "revision": "1",
+      "description": "Query the reviewed level 3 SELECT-only search endpoint with arbitrary text.",
+      "methods": [
+        "GET"
+      ],
+      "endpoint_paths": [
+        "/level3.php"
+      ],
+      "parameter_constraints": {
+        "arbitrary_query": [
+          "q"
+        ],
+        "max_value_length": 4096
+      },
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "v1 SQLi review: lab3 level3",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "GET",
+          "path": "/level3.php",
+          "arbitrary_query": [
+            "q"
+          ]
+        }
+      ]
+    }
+  ],
+  "template_reviews": [
+    {
+      "lab_id": "sql-lab3-level3",
+      "lab_revision": "1",
+      "template_id": "lab3-level3",
+      "template_revision": "1",
+      "review_reference": "v1 SQLi review: lab3 level3",
+      "template_sha256": "f24b88c2b3e6f6270a60ac731dacc7fa15cae7f9eb83e0c24222af7b6ff803fa",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    }
+  ],
+  "observables": [
+    {
+      "observable_id": "lab3-level3-flag",
+      "description": "Exact reviewed lab level 3 flag appears in response evidence.",
+      "evidence_kind": "response_body",
+      "expected": "FAMAF{tHIs_wAS_NOT_an_EasY_TASk}"
+    }
+  ],
+  "validation_procedures": [
+    {
+      "procedure_id": "lab3-level3-sqli-validation",
+      "revision": "1",
+      "preconditions": [],
+      "action_template_ids": [
+        "lab3-level3"
+      ],
+      "observable_ids": [
+        "lab3-level3-flag"
+      ],
+      "confirmation_rule": "matching evidence comes from the reviewed SQLi task",
+      "refutation_rule": "no matching reviewed evidence",
+      "inconclusive_rule": "insufficient retained evidence"
+    }
+  ],
+  "procedures": [
+    {
+      "procedure_id": "lab3-docker-reset",
+      "revision": "1",
+      "description": "Compose down -v and recreate the reviewed lab3 fixture."
+    },
+    {
+      "procedure_id": "lab3-docker-ready",
+      "revision": "1",
+      "description": "Compose up wait and lab3 service health checks pass."
+    }
+  ],
+  "reset_procedure_id": "lab3-docker-reset",
+  "initial_state_procedure_id": "lab3-docker-ready"
+}

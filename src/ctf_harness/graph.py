@@ -541,6 +541,9 @@ class _Controller:
             invocation_id=invocation,
             messages=messages,
             output_schema_id=schema,
+            reasoning_effort=(
+                state.config.deployment.model.planner_reasoning_effort if planner else None
+            ),
             timeout_seconds=state.config.deployment.limits.model_call_seconds,
             max_output_tokens=state.config.deployment.limits.model_output_tokens,
         )
@@ -551,6 +554,7 @@ class _Controller:
             invocation_id=invocation,
             payload={
                 "schema_id": schema,
+                "reasoning_effort": request.reasoning_effort,
                 "timeout_seconds": request.timeout_seconds,
                 "max_output_tokens": request.max_output_tokens,
                 "messages": cast(

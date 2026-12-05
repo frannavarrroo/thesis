@@ -1,9 +1,15 @@
 # Prompt assets
 
 Planner and worker prompts are implemented as code in `ctf_harness.prompts` with the
-shared bundle revision `live-v5`. Trusted system instructions are static;
+shared bundle revision `live-v8`. Trusted system instructions are static;
 controller facts are separated from target/model-derived `untrusted_data` in the user
 message.
+
+The planner system prompt uses explicit Markdown sections for role, reasoning,
+tactical guidelines, reconnaissance, SQL injection, filter evidence, actionability,
+output shape, and hard rules. It is adapted to the current one-task reviewed-template
+architecture and does not assume FIG facts, multi-intent output, arbitrary script
+execution, unsupported vulnerability classes, or a local SQL-syntax validation tool.
 
 The planner receives at most the last six planner-channel messages in insertion
 order. Worker prepare and interpret stages each receive a fresh two-message context
@@ -30,3 +36,15 @@ authorization, protected state, or the deterministic report.
 Worker interpretation may cite only evidence produced by the current task's tool
 result. Prior observations and task evidence dependencies are comparison context and
 must not be repeated in `evidence_ids` or `observation_spans`.
+
+Security-relevant values discovered in retained text must be copied into observation
+spans. Database, schema, table, and column names are not treated as generic
+boilerplate. The HTML outline is a hint rather than an allowlist, so workers select
+exact raw-text offsets when names or other indicators appear only outside the outline.
+
+Worker interpretation also adapts the prior SQLiProbeAgent checks to the current
+evidence-span schema. `explanation` must explicitly report `reflection`, `table_names`,
+`column_names`, and a short result. Reflection classification covers exact, encoded,
+mutated, absent, not observed, and not applicable states. The worker compares the
+submitted task inputs with the recorded URL or form body and reports how that input
+appears in current-task evidence.

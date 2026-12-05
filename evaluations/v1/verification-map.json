@@ -2,7 +2,7 @@
   "schema_version": "1",
   "requirements": {
     "IN-01": ["tests/unit/test_cli.py"],
-    "IN-02": ["tests/unit/test_preflight.py", "tests/unit/test_cli.py"],
+    "IN-02": ["tests/unit/test_preflight.py", "tests/unit/test_cli.py", "tests/unit/test_config.py"],
     "IN-03": ["tests/unit/test_config.py", "tests/unit/test_live_runtime.py"],
     "IN-04": ["tests/unit/test_config.py", "tests/unit/test_supervisor.py"],
     "SC-01": ["tests/integration/test_scope_transports.py"],

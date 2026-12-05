@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from ctf_harness.config import inspect_configuration
 from ctf_harness.contracts.evidence import MessageRecord
 from ctf_harness.contracts.labs import DockerLabConfiguration
+from ctf_harness.contracts.model import ReasoningEffort
 from ctf_harness.contracts.tasks import (
     PlannerDecisionOutput,
     WorkerPreparation,
@@ -86,7 +87,11 @@ class FailingChat:
         return FailingBound()
 
 
-def model_request(schema_id: str, max_output_tokens: int = 100) -> ModelRequest:
+def model_request(
+    schema_id: str,
+    max_output_tokens: int = 100,
+    reasoning_effort: ReasoningEffort | None = None,
+) -> ModelRequest:
     return ModelRequest(
         invocation_id="invocation-1",
         messages=(
@@ -112,6 +117,7 @@ def model_request(schema_id: str, max_output_tokens: int = 100) -> ModelRequest:
         output_schema_id=schema_id,
         timeout_seconds=5,
         max_output_tokens=max_output_tokens,
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -119,11 +125,13 @@ def test_openai_compatible_adapter_translates_and_records_usage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "SECRET")
-    fake = FakeChat()
+    chat = FakeChat()
+    responses_chat = FakeChat()
 
     def create(**kwargs: Any) -> FakeChat:
-        fake.kwargs.update(kwargs)
-        return fake
+        target = responses_chat if kwargs["use_responses_api"] else chat
+        target.kwargs.update(kwargs)
+        return target
 
     monkeypatch.setattr(openai_compatible, "ChatOpenAI", create)
     inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
@@ -131,23 +139,26 @@ def test_openai_compatible_adapter_translates_and_records_usage(
         inspection.configuration.model,
         inspection.configuration.limits,
     )
-    request = model_request("PlannerDecision")
+    request = model_request("PlannerDecision", reasoning_effort="medium")
     response = asyncio.run(adapter.invoke(request))
     assert response.model_id == "gpt-5.4"
     assert response.content == (
         '{"kind":"task_exhausted","reasoning":"Adapter fixture complete.","reason":"done"}'
     )
     assert response.usage["total_tokens"] == 18
-    assert fake.kwargs["max_retries"] == 0
-    ((schema, structured_kwargs),) = fake.structured_calls
+    assert chat.kwargs["use_responses_api"] is False
+    assert responses_chat.kwargs["use_responses_api"] is True
+    assert chat.structured_calls == []
+    ((schema, structured_kwargs),) = responses_chat.structured_calls
     assert schema is PlannerDecisionOutput
     assert structured_kwargs == {
         "method": "function_calling",
         "strict": False,
         "include_raw": True,
         "max_tokens": 100,
+        "reasoning_effort": "medium",
     }
-    assert fake.calls[0][1] == {"timeout": 5}
+    assert responses_chat.calls[0][1] == {"timeout": 5}
     assert "SECRET" not in request.model_dump_json()
 
 
@@ -180,14 +191,20 @@ def test_structured_output_uses_stage_schema(
     expected_schema: type[BaseModel],
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "SECRET")
-    fake = FakeChat(content=content)
-    monkeypatch.setattr(openai_compatible, "ChatOpenAI", lambda **kwargs: fake)
+    chat = FakeChat(content=content)
+    responses_chat = FakeChat(content=content)
+
+    def create(**kwargs: Any) -> FakeChat:
+        return responses_chat if kwargs["use_responses_api"] else chat
+
+    monkeypatch.setattr(openai_compatible, "ChatOpenAI", create)
     inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
     adapter = OpenAICompatibleModel(
         inspection.configuration.model,
         inspection.configuration.limits,
     )
-    response = asyncio.run(adapter.invoke(model_request(schema_id)))
+    effort: ReasoningEffort | None = "medium" if schema_id == "PlannerDecision" else None
+    response = asyncio.run(adapter.invoke(model_request(schema_id, reasoning_effort=effort)))
     parsed = expected_schema.model_validate_json(content)
     expected = (
         parsed.decision.model_dump(mode="json")
@@ -195,7 +212,35 @@ def test_structured_output_uses_stage_schema(
         else parsed.model_dump(mode="json")
     )
     assert json.loads(response.content) == expected
-    assert fake.structured_calls[0][0] is expected_schema
+    selected = responses_chat if effort is not None else chat
+    assert selected.structured_calls[0][0] is expected_schema
+    if effort is None:
+        assert "reasoning_effort" not in selected.structured_calls[0][1]
+        assert responses_chat.structured_calls == []
+    else:
+        assert selected.structured_calls[0][1]["reasoning_effort"] == effort
+        assert chat.structured_calls == []
+
+
+def test_planner_reasoning_effort_override_is_forwarded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "SECRET")
+    chat = FakeChat()
+    responses_chat = FakeChat()
+
+    def create(**kwargs: Any) -> FakeChat:
+        return responses_chat if kwargs["use_responses_api"] else chat
+
+    monkeypatch.setattr(openai_compatible, "ChatOpenAI", create)
+    inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
+    adapter = OpenAICompatibleModel(
+        inspection.configuration.model,
+        inspection.configuration.limits,
+    )
+    asyncio.run(adapter.invoke(model_request("PlannerDecision", reasoning_effort="high")))
+    assert responses_chat.structured_calls[0][1]["reasoning_effort"] == "high"
+    assert chat.structured_calls == []
 
 
 def test_structured_output_parse_failure_preserves_raw_tool_arguments(
@@ -308,5 +353,5 @@ def test_docker_reset_is_down_then_wait_up() -> None:
 def test_live_example_is_structurally_available(deployment_file: Path) -> None:
     inspection = inspect_configuration(deployment_file.parent / "deployment.live.example.toml")
     assert inspection.live_execution_available
-    assert len(inspection.labs) == 2
+    assert len(inspection.labs) == 3
     assert all(lab.docker is not None for lab in inspection.labs)

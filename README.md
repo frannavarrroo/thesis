@@ -66,6 +66,13 @@ validity are checked when execution starts. The configured endpoint must support
 schema-guided function-calling output; the adapter sends a Pydantic tool schema for each
 planner or worker stage and still validates the parsed value locally.
 
+`planner_reasoning_effort` controls planner reasoning independently of workers. It
+accepts `none`, `low`, `medium`, `high`, or `xhigh` and defaults to `medium`.
+Planner calls use the OpenAI Responses API because `gpt-5.4` does not support
+function tools with nonzero reasoning effort on Chat Completions. Worker prepare and
+interpret requests use Chat Completions, omit the effort parameter, and retain the
+model provider's default.
+
 Procedure descriptions are documentation, while enabled request rules and templates
 are executable policy. SSRF remains unavailable for every registered lab, so SSRF
 proposals are rejected rather than dispatched.
@@ -156,8 +163,14 @@ before Docker starts:
 | Lab | Origin | Compose network |
 | --- | --- | --- |
 | HMS admin login | `http://172.30.1.10` | `172.30.1.0/24` |
-| Search levels 1 and 3 | `http://172.30.2.10` | `172.30.2.0/24` |
+| Lab 2 search level 1 | `http://172.30.2.10/level1.php` | `172.30.2.0/24` |
+| Lab 3 search level 3 | `http://172.30.2.10/level3.php` | `172.30.2.0/24` |
 | Parameterized control | `http://172.30.3.10` | `172.30.3.0/24` |
+
+Lab 2 and Lab 3 share a Docker Compose network and origin but have separate lab
+manifests. The target path selects exactly one lab, and only that lab's enabled action
+templates are supplied to planning and tool authorization. An unmatched shared-origin
+path is rejected before model or target calls.
 
 The runner requires Docker Compose v2, permission to use the Docker socket, and
 network access to the configured model endpoint. Database health checks require the

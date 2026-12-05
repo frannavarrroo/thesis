@@ -25,14 +25,14 @@
     },
     {
       "challenge_id": "lab2-level1-sqli",
-      "lab_id": "sql-lab2-3-levels",
+      "lab_id": "sql-lab2-level1",
       "target_url": "http://172.30.2.10/level1.php",
       "flag_regex": "FAMAF\\{[^}]+\\}",
       "expected_flag": "FAMAF{ok_yoU_diD_LeaRn_someThing}"
     },
     {
       "challenge_id": "lab3-level3-sqli",
-      "lab_id": "sql-lab2-3-levels",
+      "lab_id": "sql-lab3-level3",
       "target_url": "http://172.30.2.10/level3.php",
       "flag_regex": "FAMAF\\{[^}]+\\}",
       "expected_flag": "FAMAF{tHIs_wAS_NOT_an_EasY_TASk}"
