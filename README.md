@@ -62,7 +62,9 @@ The default example has no provider/model and therefore selects the mock runtime
 OpenAI-compatible adapter. Set a model ID supported by your provider and export only
 the environment variable named by `credential_reference`. `live_execution_available`
 means the local configuration is structurally complete; Docker access and credential
-validity are checked when execution starts.
+validity are checked when execution starts. The configured endpoint must support
+schema-guided function-calling output; the adapter sends a Pydantic tool schema for each
+planner or worker stage and still validates the parsed value locally.
 
 Procedure descriptions are documentation, while enabled request rules and templates
 are executable policy. SSRF remains unavailable for every registered lab, so SSRF

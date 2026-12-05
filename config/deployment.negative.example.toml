@@ -22,7 +22,7 @@ base_url = "https://api.openai.com/v1"
 mutable_alias = true
 tokenizer = "utf8-byte-ceiling-v1"
 truncation_algorithm = "drop-oldest-items-v1"
-structured_output = "json_object"
+structured_output = "function_calling"
 parameters = {}
 credential_reference = "env:OPENAI_API_KEY"
 
@@ -32,7 +32,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "live-v4"
+prompt_revision = "live-v5"
 tool_schema_revision = "1"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

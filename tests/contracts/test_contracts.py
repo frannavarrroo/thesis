@@ -9,6 +9,7 @@ from ctf_harness.contracts.labs import LabManifest, normalize_origin
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
 from ctf_harness.contracts.tasks import (
     PlannerDecision,
+    PlannerDecisionOutput,
     PlanTask,
     TaskExhausted,
     WorkerPreparation,
@@ -130,6 +131,16 @@ def test_invalid_worker_and_multiple_tool_calls_rejected() -> None:
         WorkerPreparation.model_validate({"task_id": "task-1", "tool": []})
     with pytest.raises(ValidationError):
         planner_adapter.validate_python({"kind": "unknown"})
+    with pytest.raises(ValidationError):
+        WorkerResult.model_validate(
+            {
+                "task_id": "task-6",
+                "assessment": "negative",
+                "evidence_ids": ["evidence-1"],
+                "explanation": "no_results_from_union_select",
+                "observation_spans": [935, 986],
+            }
+        )
 
 
 def test_valid_task_proposal_and_tool_round_trip() -> None:
@@ -192,6 +203,21 @@ def test_valid_task_proposal_and_tool_round_trip() -> None:
 def test_planner_decision_requires_nonblank_reasoning(payload: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         planner_adapter.validate_python(payload)
+
+
+def test_planner_structured_output_exposes_flat_decision() -> None:
+    output = PlannerDecisionOutput.model_validate(
+        {
+            "decision": {
+                "kind": "task_exhausted",
+                "reasoning": "No useful template remains.",
+                "reason": "done",
+            },
+        }
+    )
+    assert output.decision.model_dump_json() == (
+        '{"kind":"task_exhausted","reasoning":"No useful template remains.","reason":"done"}'
+    )
 
 
 def test_flag_expression_is_not_trimmed() -> None:

@@ -51,6 +51,12 @@ class TaskExhausted(Record):
 PlannerDecision = Annotated[PlanTask | TaskExhausted, Field(discriminator="kind")]
 
 
+class PlannerDecisionOutput(Record):
+    """Structured-output envelope; the provider unwraps the flat decision."""
+
+    decision: PlannerDecision
+
+
 class HTTPRequest(Record):
     kind: Literal["http"]
     method: Literal["GET", "POST"]

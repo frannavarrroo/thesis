@@ -14,7 +14,7 @@
     "SC-07": ["tests/unit/test_graph.py", "tests/integration/test_scope_transports.py"],
     "AR-01": ["tests/unit/test_graph.py"],
     "AR-02": ["tests/unit/test_graph.py"],
-    "AR-03": ["tests/unit/test_graph.py", "tests/contracts/test_contracts.py"],
+    "AR-03": ["tests/unit/test_graph.py", "tests/contracts/test_contracts.py", "tests/unit/test_live_runtime.py"],
     "AR-04": ["tests/unit/test_graph.py"],
     "AR-05": ["tests/unit/test_graph.py", "tests/unit/test_capture.py"],
     "AR-06": ["tests/unit/test_capture.py"],

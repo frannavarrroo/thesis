@@ -38,7 +38,7 @@ class ModelConfiguration(Record):
     mutable_alias: bool = False
     tokenizer: Literal["utf8-byte-ceiling-v1"]
     truncation_algorithm: Literal["drop-oldest-items-v1"]
-    structured_output: Literal["json_object", "prompt_only"] = "prompt_only"
+    structured_output: Literal["function_calling"] = "function_calling"
     parameters: dict[str, JsonValue]
     credential_reference: Identifier | None = None
 

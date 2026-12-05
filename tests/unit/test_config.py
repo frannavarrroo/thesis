@@ -97,9 +97,10 @@ def test_component_validation_reference_must_resolve(deployment_file: Path) -> N
 def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
     configuration = inspect_configuration(deployment_file).configuration
     assert configuration.schema_version == "2"
-    assert configuration.versions.prompt_revision == "live-v4"
+    assert configuration.versions.prompt_revision == "live-v5"
     assert configuration.model.tokenizer == "utf8-byte-ceiling-v1"
     assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
+    assert configuration.model.structured_output == "function_calling"
 
 
 @pytest.mark.parametrize(
@@ -115,5 +116,13 @@ def test_invalid_prompt_budget_configuration(deployment_file: Path, field: str, 
     with pytest.raises(ValidationError):
         ModelConfiguration.model_validate(model)
     del model[field]
+    with pytest.raises(ValidationError):
+        ModelConfiguration.model_validate(model)
+
+
+@pytest.mark.parametrize("value", ["json_schema", "json_object", "prompt_only"])
+def test_structured_output_requires_function_calling(deployment_file: Path, value: str) -> None:
+    model = inspect_configuration(deployment_file).configuration.model.model_dump()
+    model["structured_output"] = value
     with pytest.raises(ValidationError):
         ModelConfiguration.model_validate(model)

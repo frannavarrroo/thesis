@@ -352,6 +352,8 @@ def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
     assert "mysql_syntax_check" in PLANNER_SYSTEM_PROMPT
     assert '"observation_spans":[]' in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "0 <= start < end" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "MUST refer only to evidence listed in" in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "comparison context only and MUST NOT be cited" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "must appear as ?q=" in WORKER_PREPARE_SYSTEM_PROMPT
     assert "fixed query or form field" in WORKER_PREPARE_SYSTEM_PROMPT
     assert "application/x-www-form-urlencoded" in WORKER_PREPARE_SYSTEM_PROMPT
@@ -458,14 +460,14 @@ def test_oversized_interpret_evidence_is_trimmed_and_marked(deployment_file: Pat
             evidence_index=(metadata,),
             execution_events=(event("event-result", "invocation-result", "tool", "task-1"),),
         ),
-        3400,
+        3700,
     )
     store = InMemoryEvidenceStore()
     store.append(EvidenceWrite(metadata=metadata, content=content))
     messages = build_worker_messages(state, "worker_interpret", "invocation-1", store)
     payload = json.loads(messages[1].content)
     evidence = payload["untrusted_data"]["tool_evidence"]
-    assert prompt_tokens(messages) <= 3400
+    assert prompt_tokens(messages) <= 3700
     assert evidence["omitted"] == 0
     assert len(evidence["items"]) == 1
     assert evidence["items"][0]["truncated"] is True

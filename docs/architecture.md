@@ -38,7 +38,7 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 
 | Module boundary | Responsibility |
 | --- | --- |
-| Model provider | `OpenAICompatibleModel` uses `ChatOpenAI`, JSON-object output, no retries, explicit timeouts/output limits, and runtime-only credentials. |
+| Model provider | `OpenAICompatibleModel` uses `ChatOpenAI.with_structured_output`, stage-specific Pydantic schemas, no retries, explicit timeouts/output limits, and runtime-only credentials. |
 | Lab lifecycle | `DockerLabManager` validates the manifest-selected Compose file, resets with `down -v`, starts with `--wait`, and cleans up in a `finally` path. |
 | Live graph | `LiveRunExecutor` binds the model to the planner/workers, one scoped tool, evidence store, and deterministic matcher. |
 | Validation | Reviewed SQLi observables confirm findings from grounded response evidence; unsupported classes are rejected. |
@@ -62,11 +62,19 @@ Timeout kills/reaps the worker and rejects the invocation, as do late completion
 invalid syntax, and worker failure. Diagnostics never include the pattern.
 OS process creation cannot always be interrupted; creation/cleanup can delay the
 return beyond the budget. Preflight does not match target response text.
-The configured provider adapter accepts a typed request and returns text plus usage;
-parsing and validating that text remains the controller's responsibility. The
-scripted double does not simulate a complete agent or enforce timeouts. Tools take
-one typed HTTP request or one browser-action sequence and return evidence references.
-Port methods do not themselves implement dispatch or policy.
+The configured provider adapter selects a Pydantic output schema from the trusted
+`output_schema_id`, sends that schema with `ChatOpenAI.with_structured_output` using
+`function_calling` mode, and serializes a successful Pydantic result back to canonical
+JSON text plus usage. Planner output uses an object envelope around its discriminated
+union because provider tool schemas require a top-level object; the adapter unwraps the
+envelope to preserve the existing flat planner wire shape. Schema-guided mode uses
+`strict=False` because planner inputs and HTTP headers currently permit dynamic object
+keys; local Pydantic parsing enforces the selected stage schema. If parsing fails, the
+adapter returns the raw model content so the controller can retain and reject it as
+`invalid_output`. Controller validation remains mandatory after provider parsing. The
+scripted double does not simulate a complete agent or enforce timeouts. Tools take one
+typed HTTP request or one browser-action sequence and return evidence references. Port
+methods do not themselves implement dispatch or policy.
 
 ## Offline graph ownership (AR-01)
 
@@ -494,6 +502,10 @@ the same byte ceiling and marked when shortened or omitted. Each excerpt also re
 full and displayed character counts plus a bounded deterministic HTML outline of
 titles, headings, forms, inputs, and links with exact character offsets. The worker
 is instructed to prefer relevant outline spans over meta, CSS, and script boilerplate.
+Interpretation may cite only evidence listed in the current task's tool result.
+Dependency-linked prior observations are comparison context: they cannot be repeated in
+`evidence_ids` or `observation_spans`, and comparisons must be described in the
+`explanation` field instead.
 Preparation omits all tool-result and evidence fields. If mandatory worker data
 cannot fit, the graph records `context_overflow`, terminates as `fatal_error`, and
 makes no worker model call. The prepare contract requires every task input to be

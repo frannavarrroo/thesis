@@ -1,5 +1,6 @@
 """LangChain adapter for OpenAI-compatible chat-completions endpoints."""
 
+import json
 from collections.abc import Sequence
 from typing import Any, cast
 
@@ -14,10 +15,22 @@ from openai import (
     PermissionDeniedError,
     RateLimitError,
 )
+from pydantic import BaseModel
 
 from ctf_harness.config import Limits, ModelConfiguration
+from ctf_harness.contracts.tasks import (
+    PlannerDecisionOutput,
+    WorkerPreparation,
+    WorkerResult,
+)
 from ctf_harness.ports import ModelProviderError, ModelRequest, ModelResponse
 from ctf_harness.secrets import resolve_credential
+
+_OUTPUT_SCHEMAS: dict[str, type[BaseModel]] = {
+    "PlannerDecision": PlannerDecisionOutput,
+    "WorkerPreparation": WorkerPreparation,
+    "WorkerResult": WorkerResult,
+}
 
 
 class OpenAICompatibleModel:
@@ -29,9 +42,6 @@ class OpenAICompatibleModel:
         ):
             raise ValueError("openai_compatible_model_unconfigured")
         api_key = resolve_credential(configuration.credential_reference)
-        model_kwargs: dict[str, Any] = {}
-        if configuration.structured_output == "json_object":
-            model_kwargs["response_format"] = {"type": "json_object"}
         self.model_id = configuration.model_id
         self.chat = ChatOpenAI(
             model=configuration.model_id,
@@ -39,7 +49,6 @@ class OpenAICompatibleModel:
             base_url=configuration.base_url,
             timeout=limits.model_call_seconds,
             max_retries=0,
-            model_kwargs=model_kwargs,
         )
 
     @staticmethod
@@ -58,7 +67,7 @@ class OpenAICompatibleModel:
 
     @staticmethod
     def _content(response: Any) -> str:
-        content = response.content
+        content = getattr(response, "content", None)
         if isinstance(content, str):
             return content
         if isinstance(content, list):
@@ -72,12 +81,48 @@ class OpenAICompatibleModel:
                 return "".join(parts)
         raise ValueError("unsupported_model_response_content")
 
+    @classmethod
+    def _raw_content(cls, response: Any) -> str:
+        content = cls._content(response)
+        if content.strip():
+            return content
+        tool_calls = getattr(response, "tool_calls", None)
+        if isinstance(tool_calls, list) and tool_calls:
+            tool_call = tool_calls[0]
+            if isinstance(tool_call, dict):
+                arguments = tool_call.get("args")
+                if isinstance(arguments, BaseModel):
+                    return arguments.model_dump_json()
+                if arguments is not None:
+                    try:
+                        return json.dumps(
+                            arguments,
+                            ensure_ascii=True,
+                            separators=(",", ":"),
+                            sort_keys=True,
+                        )
+                    except (TypeError, ValueError):
+                        pass
+        raise ValueError("unsupported_model_response_content")
+
     async def invoke(self, request: ModelRequest) -> ModelResponse:
-        bound = self.chat.bind(max_tokens=request.max_output_tokens)
+        schema = _OUTPUT_SCHEMAS.get(request.output_schema_id)
+        if schema is None:
+            raise ModelProviderError("model_output_schema_unknown")
+        structured = self.chat.with_structured_output(
+            schema,
+            method="function_calling",
+            strict=False,
+            include_raw=True,
+            max_tokens=request.max_output_tokens,
+        )
         try:
-            response = await bound.ainvoke(
-                self._messages(request),
-                config=cast(Any, {"timeout": request.timeout_seconds}),
+            result = cast(
+                Any,
+                await structured.ainvoke(
+                    self._messages(request),
+                    config=cast(Any, {"timeout": request.timeout_seconds}),
+                ),
             )
         except APITimeoutError:
             raise ModelProviderError("model_timeout") from None
@@ -91,9 +136,24 @@ class OpenAICompatibleModel:
             raise ModelProviderError("model_connection_failed") from None
         except APIStatusError:
             raise ModelProviderError("model_api_error") from None
-        usage = dict(response.usage_metadata or {})
+        if not isinstance(result, dict):
+            raise ModelProviderError("model_structured_output_failed")
+        raw = result.get("raw")
+        parsed = result.get("parsed")
+        usage = dict(getattr(raw, "usage_metadata", {}) or {})
+        if result.get("parsing_error") is None and isinstance(parsed, BaseModel):
+            content = (
+                parsed.decision.model_dump_json()
+                if isinstance(parsed, PlannerDecisionOutput)
+                else parsed.model_dump_json()
+            )
+        else:
+            try:
+                content = self._raw_content(raw)
+            except ValueError:
+                raise ModelProviderError("model_structured_output_failed") from None
         return ModelResponse(
-            content=self._content(response),
+            content=content,
             model_id=self.model_id,
             usage=usage,
         )
