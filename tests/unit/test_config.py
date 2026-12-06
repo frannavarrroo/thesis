@@ -280,6 +280,33 @@ def test_worker_support_is_derived_from_template_capabilities() -> None:
     assert template_supports_worker(templates["lab2-level1-recon"], Worker.BROWSER)
 
 
+def test_browser_recon_templates_have_reviewed_passive_assets() -> None:
+    live = inspect_configuration(ROOT / "config/deployment.live.example.toml")
+    by_lab = {lab.lab_id: lab for lab in live.labs}
+    lab1 = next(
+        template
+        for template in by_lab["sql-lab1-admin"].action_templates
+        if template.template_id == "lab1-admin-recon"
+    )
+    lab3 = next(
+        template
+        for template in by_lab["sql-lab3-level3"].action_templates
+        if template.template_id == "lab3-level3-recon"
+    )
+    assert {(rule.origin, rule.source.value) for rule in lab1.external_assets} == {
+        ("http://fonts.googleapis.com", "stylesheet"),
+        ("https://fonts.googleapis.com", "stylesheet"),
+        ("http://fonts.gstatic.com", "font"),
+        ("https://fonts.gstatic.com", "font"),
+    }
+    assert {(rule.origin, rule.source.value) for rule in lab3.external_assets} == {
+        ("http://www.goglogo.com", "stylesheet"),
+        ("https://www.goglogo.com", "stylesheet"),
+        ("http://funnylogo.info", "image"),
+        ("https://funnylogo.info", "image"),
+    }
+
+
 def test_shared_origin_paths_must_be_disjoint(deployment_file: Path) -> None:
     deployment_file.write_text(
         deployment_file.read_text().replace(

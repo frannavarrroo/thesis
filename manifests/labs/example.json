@@ -49,7 +49,7 @@
       "template_id": "synthetic",
       "template_revision": "1",
       "review_reference": "synthetic browser review",
-      "template_sha256": "5ed2e5f028157f1217f289ba48620fdf7e17a93bdda2e3df56f8dd0f648ab80c",
+      "template_sha256": "8223d478122c33ee68cf10ba1449be3b0207d374244e532c90d5d98c8a1ab283",
       "incidental_effects": [
         "request_counters"
       ]

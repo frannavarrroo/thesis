@@ -73,6 +73,11 @@ class LiveRunExecutor:
                 ScopedHTTPTransport(
                     state.config.target_origin,
                     stored_response_bytes=limits.stored_response_bytes,
+                    allowed_asset_rules=tuple(
+                        rule
+                        for template in state.config.action_templates
+                        for rule in template.external_assets
+                    ),
                 ),
                 browser_action_limit=limits.browser_actions_per_call,
             )

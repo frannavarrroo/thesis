@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, JsonValue, field_validator, model_validator
 
 from ctf_harness.contracts.base import Identifier, PositiveSeconds, Record, Sha256
-from ctf_harness.contracts.enums import VulnerabilityClass
+from ctf_harness.contracts.enums import BrowserAssetSource, VulnerabilityClass
 from ctf_harness.contracts.tasks import BrowserStep
 
 
@@ -96,6 +96,19 @@ class TemplateReview(Record):
     template_sha256: Sha256
 
 
+class ExternalAssetRule(Record):
+    origin: Identifier
+    source: BrowserAssetSource
+
+    @field_validator("origin")
+    @classmethod
+    def normalized_origin(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.path not in {"", "/"} or parts.query or parts.fragment:
+            raise ValueError("external asset origin must not contain a path, query, or fragment")
+        return normalize_origin(value)
+
+
 class ActionTemplate(Record):
     template_id: Identifier
     revision: Identifier
@@ -109,6 +122,7 @@ class ActionTemplate(Record):
     enabled: bool = False
     request_rules: tuple[RequestRule, ...] = ()
     browser_sequence: tuple[BrowserStep, ...] = ()
+    external_assets: tuple[ExternalAssetRule, ...] = ()
 
     def review_digest(self) -> str:
         payload = self.model_dump(mode="json", exclude={"enabled"})
@@ -125,6 +139,9 @@ class ActionTemplate(Record):
             )
         ):
             raise ValueError("enabled template requires consistent request rules")
+        asset_rules = [(rule.origin, rule.source) for rule in self.external_assets]
+        if len(asset_rules) != len(set(asset_rules)):
+            raise ValueError("duplicate external asset rule")
         return self
 
 

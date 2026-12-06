@@ -14,6 +14,12 @@ class Worker(StrEnum):
     BROWSER = "BrowserWorker"
 
 
+class BrowserAssetSource(StrEnum):
+    STYLESHEET = "stylesheet"
+    IMAGE = "image"
+    FONT = "font"
+
+
 class VulnerabilityClass(StrEnum):
     RECONNAISSANCE = "reconnaissance"
     SQLI = "sqli"

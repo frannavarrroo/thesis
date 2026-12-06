@@ -387,10 +387,10 @@ def test_memory_is_ordered_newest_first_with_id_tie_break(deployment_file: Path)
 
 def test_memory_is_trimmed_before_history(deployment_file: Path) -> None:
     state = append_history(memory_state(deployment_file), 5)
-    bounded = with_limit(state, 10500)
+    bounded = with_limit(state, 11000)
     messages = build_planner_messages(bounded, "invocation-1")
     payload = json.loads(messages[1].content)
-    assert planner_prompt_tokens(messages) <= 10500
+    assert planner_prompt_tokens(messages) <= 11000
     assert len(payload["untrusted_data"]["planner_history"]["messages"]) == 6
     assert payload["untrusted_data"]["planner_history"]["omitted"] == 0
     assert 0 < len(payload["untrusted_data"]["memory"]["items"]) < 7

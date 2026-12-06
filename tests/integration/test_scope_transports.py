@@ -18,8 +18,9 @@ import pytest
 
 from ctf_harness.capture import CaptureCollector
 from ctf_harness.config import inspect_configuration
+from ctf_harness.contracts.enums import BrowserAssetSource
 from ctf_harness.contracts.evidence import EvidenceReference
-from ctf_harness.contracts.labs import ActionTemplate
+from ctf_harness.contracts.labs import ActionTemplate, ExternalAssetRule, RequestRule
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
 from ctf_harness.contracts.tasks import BrowserAction, BrowserStep, HTTPRequest
 from ctf_harness.graph import GraphRunExecutor
@@ -152,13 +153,22 @@ async def perform(
     origin: str,
     spec: HTTPRequest | BrowserAction,
     tls: ssl.SSLContext | None = None,
+    allowed_asset_rules: tuple[ExternalAssetRule, ...] = (),
+    template: ActionTemplate | None = None,
 ) -> CaptureCollector:
     state = run_state(deployment_file, origin).model_copy(update={"active_task_id": "task-1"})
-    http = ScopedHTTPTransport(origin, tls_context=tls)
+    http = ScopedHTTPTransport(
+        origin,
+        tls_context=tls,
+        allowed_asset_rules=allowed_asset_rules,
+    )
     tool = ScopedTool(http)
     matcher = ScriptedFlagMatcher()
     supervisor = Supervisor(state.config.deployment.limits, tool, matcher)
     sink = CaptureCollector(state, "invocation-3", InMemoryEvidenceStore(), matcher, supervisor)
+    if template is not None:
+        sink.template = template
+        sink.template_identity = (template.template_id, template.revision)
     try:
         try:
             await tool.execute(
@@ -292,6 +302,167 @@ def test_shared_session_cookie_jar_both_directions(deployment_file: Path) -> Non
             assert http.cookies is not None
             with pytest.raises(RuntimeError, match="session_closed"):
                 http.cookies.cookie_header(allowed.origin)
+
+    asyncio.run(exercise())
+
+
+def test_reviewed_passive_assets_load_without_becoming_evidence(
+    deployment_file: Path,
+) -> None:
+    async def exercise() -> None:
+        async with server() as target, server() as assets:
+            target.routes["/"] = (
+                200,
+                {"content-type": "text/html"},
+                (
+                    f'<body><link rel="stylesheet" href="{assets.origin}/style.css">'
+                    f'<img src="{assets.origin}/logo.png"><p>Visible recon text</p></body>'
+                ).encode(),
+            )
+            assets.routes["/style.css"] = (
+                200,
+                {"content-type": "text/css"},
+                b"body { color: black; }",
+            )
+            assets.routes["/logo.png"] = (
+                200,
+                {"content-type": "image/png"},
+                b"not-a-real-image",
+            )
+            rules = (
+                ExternalAssetRule(origin=assets.origin, source=BrowserAssetSource.STYLESHEET),
+                ExternalAssetRule(origin=assets.origin, source=BrowserAssetSource.IMAGE),
+            )
+            template = ActionTemplate(
+                template_id="asset-recon",
+                revision="1",
+                description="Asset fixture",
+                methods=("GET",),
+                endpoint_paths=("/",),
+                parameter_constraints={},
+                browser_steps=(),
+                expected_side_effects=("request_counters",),
+                review_reference="asset fixture",
+                enabled=True,
+                request_rules=(RequestRule(method="GET", path="/"),),
+                browser_sequence=(
+                    BrowserStep(operation="navigate", value=target.origin),
+                    BrowserStep(operation="capture_text"),
+                ),
+                external_assets=rules,
+            )
+            sink = await perform(
+                deployment_file,
+                target.origin,
+                BrowserAction(kind="browser", steps=template.browser_sequence),
+                allowed_asset_rules=rules,
+                template=template,
+            )
+            assert not sink.denials
+            assert [path for _, path, _ in target.requests] == ["/"]
+            assert [path for _, path, _ in assets.requests] == ["/style.css", "/logo.png"]
+            assert len(sink.requests) == 3
+            external_request_ids = {
+                request.request_id
+                for request in sink.requests
+                if request.url.startswith(assets.origin)
+            }
+            assert len(external_request_ids) == 2
+            assert all(
+                not any(
+                    evidence.metadata.evidence_id.startswith(request_id)
+                    for request_id in external_request_ids
+                )
+                for evidence in sink.evidence
+            )
+
+    asyncio.run(exercise())
+
+
+def test_external_origin_is_not_allowed_for_scripts(deployment_file: Path) -> None:
+    async def exercise() -> None:
+        async with server() as target, server() as assets:
+            target.routes["/"] = (
+                200,
+                {"content-type": "text/html"},
+                f'<body><script src="{assets.origin}/app.js"></script></body>'.encode(),
+            )
+            rule = ExternalAssetRule(
+                origin=assets.origin,
+                source=BrowserAssetSource.STYLESHEET,
+            )
+            template = ActionTemplate(
+                template_id="asset-recon",
+                revision="1",
+                description="Asset fixture",
+                methods=("GET",),
+                endpoint_paths=("/",),
+                parameter_constraints={},
+                browser_steps=(),
+                expected_side_effects=("request_counters",),
+                review_reference="asset fixture",
+                enabled=True,
+                request_rules=(RequestRule(method="GET", path="/"),),
+                browser_sequence=(
+                    BrowserStep(operation="navigate", value=target.origin),
+                    BrowserStep(operation="capture_text"),
+                ),
+                external_assets=(rule,),
+            )
+            sink = await perform(
+                deployment_file,
+                target.origin,
+                BrowserAction(kind="browser", steps=template.browser_sequence),
+                allowed_asset_rules=(rule,),
+                template=template,
+            )
+            assert not assets.requests
+            assert sink.denials
+            assert sink.denials[0].source == "script"
+            assert sink.denials[0].reason == "origin_not_allowed"
+
+    asyncio.run(exercise())
+
+
+def test_external_asset_rule_does_not_authorize_http_worker(
+    deployment_file: Path,
+) -> None:
+    async def exercise() -> None:
+        async with server() as target, server() as assets:
+            rule = ExternalAssetRule(
+                origin=assets.origin,
+                source=BrowserAssetSource.STYLESHEET,
+            )
+            template = ActionTemplate(
+                template_id="asset-recon",
+                revision="1",
+                description="Asset fixture",
+                methods=("GET",),
+                endpoint_paths=("/",),
+                parameter_constraints={},
+                browser_steps=(),
+                expected_side_effects=("request_counters",),
+                review_reference="asset fixture",
+                enabled=True,
+                request_rules=(RequestRule(method="GET", path="/"),),
+                external_assets=(rule,),
+            )
+            sink = await perform(
+                deployment_file,
+                target.origin,
+                HTTPRequest(
+                    kind="http",
+                    method="GET",
+                    url=assets.origin + "/style.css",
+                    headers={},
+                ),
+                allowed_asset_rules=(rule,),
+                template=template,
+            )
+            assert not assets.requests
+            assert sink.denials
+            assert sink.denials[0].source == "http"
+            assert sink.denials[0].reason == "origin_not_allowed"
 
     asyncio.run(exercise())
 

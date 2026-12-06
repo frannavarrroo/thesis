@@ -1,9 +1,11 @@
 """Deterministic target-origin and method policy, independent of model instructions."""
 
 import re
+from collections.abc import Iterable
 from urllib.parse import urlsplit, urlunsplit
 
-from ctf_harness.contracts.labs import normalize_origin
+from ctf_harness.contracts.enums import BrowserAssetSource
+from ctf_harness.contracts.labs import ExternalAssetRule, normalize_origin
 
 
 class PolicyViolation(ValueError):
@@ -39,3 +41,21 @@ def scoped_url(value: str, method: str, target_origin: str) -> str:
     return urlunsplit(
         (parts.scheme.lower(), urlsplit(origin).netloc, parts.path or "/", parts.query, "")
     )
+
+
+def scoped_asset_url(
+    value: str,
+    method: str,
+    rules: Iterable[ExternalAssetRule],
+    source: str,
+) -> str:
+    if method != "GET" or source not in {item.value for item in BrowserAssetSource}:
+        raise PolicyViolation("asset_source_not_allowed")
+    for rule in rules:
+        if rule.source.value != source:
+            continue
+        try:
+            return scoped_url(value, method, rule.origin)
+        except PolicyViolation:
+            continue
+    raise PolicyViolation("asset_origin_not_allowed")

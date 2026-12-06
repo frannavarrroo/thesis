@@ -115,7 +115,7 @@
     },
     {
       "template_id": "lab1-admin-recon",
-      "revision": "1",
+      "revision": "2",
       "description": "Render the reviewed HMS admin login page and capture its visible form text.",
       "methods": [
         "GET"
@@ -128,7 +128,7 @@
       "expected_side_effects": [
         "request_counters"
       ],
-      "review_reference": "v2 browser reconnaissance review: lab1 admin",
+      "review_reference": "v3 passive browser asset review: lab1 admin",
       "enabled": true,
       "request_rules": [
         {
@@ -147,6 +147,24 @@
           "selector": "body",
           "value": null
         }
+      ],
+      "external_assets": [
+        {
+          "origin": "http://fonts.googleapis.com",
+          "source": "stylesheet"
+        },
+        {
+          "origin": "https://fonts.googleapis.com",
+          "source": "stylesheet"
+        },
+        {
+          "origin": "http://fonts.gstatic.com",
+          "source": "font"
+        },
+        {
+          "origin": "https://fonts.gstatic.com",
+          "source": "font"
+        }
       ]
     }
   ],
@@ -157,7 +175,7 @@
       "template_id": "lab1-admin-read",
       "template_revision": "1",
       "review_reference": "v1 SQLi review: lab1 admin read",
-      "template_sha256": "6f588c79c6d89d18f2e5a603963e168023283c1b7c6e19453db941cc596ff9ae",
+      "template_sha256": "e5e4b1e6a5c5017adaaca0019e1a21d51a36003a7b1a23300e3336bfee00105c",
       "incidental_effects": [
         "request_counters"
       ]
@@ -168,7 +186,7 @@
       "template_id": "lab1-admin-login",
       "template_revision": "1",
       "review_reference": "v1 SQLi review: lab1 admin login",
-      "template_sha256": "34fc88dffc8d9bae1c52777d95e082db4f03468121acb218c7d69baf5ef742c4",
+      "template_sha256": "5ca796d027a96b2939607e08f187001d57db8a68d8b12c43921df42ac9c0da87",
       "incidental_effects": [
         "session_creation",
         "authentication_cookies",
@@ -181,7 +199,7 @@
       "template_id": "lab1-dashboard-read",
       "template_revision": "1",
       "review_reference": "v1 SQLi review: lab1 dashboard",
-      "template_sha256": "00605d6114dca21babaf5afe8e98d24d2e4d8333af69c3b51148823dfdcc075f",
+      "template_sha256": "ac19d6cf5754a5ecfedaf7a0efad6b6b464458b4782d8b8f1c54f4436c9f2014",
       "incidental_effects": [
         "request_counters"
       ]
@@ -190,9 +208,9 @@
       "lab_id": "sql-lab1-admin",
       "lab_revision": "1",
       "template_id": "lab1-admin-recon",
-      "template_revision": "1",
-      "review_reference": "v2 browser reconnaissance review: lab1 admin",
-      "template_sha256": "62d741d34e34c3d6b71fbbf3720f754a7d3bb520fbc0e0f34bc33d44891897ac",
+      "template_revision": "2",
+      "review_reference": "v3 passive browser asset review: lab1 admin",
+      "template_sha256": "38d82c0e25e178ba87c8f381753370d8408ae5e70e95ed26ede3544bd8e2bce8",
       "incidental_effects": [
         "request_counters"
       ]

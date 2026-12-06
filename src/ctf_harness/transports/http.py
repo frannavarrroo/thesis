@@ -11,10 +11,10 @@ from urllib.parse import quote, urljoin, urlsplit
 import h11
 
 from ctf_harness.contracts.evidence import EvidenceMetadata, RequestAttempt
-from ctf_harness.contracts.labs import normalize_origin
+from ctf_harness.contracts.labs import ExternalAssetRule, normalize_origin
 from ctf_harness.contracts.tasks import HTTPRequest, ToolResult
 from ctf_harness.ports import EvidenceWrite, ToolCapturePort, ToolExecution
-from ctf_harness.scope import scoped_url
+from ctf_harness.scope import PolicyViolation, scoped_asset_url, scoped_url
 from ctf_harness.sessions import RunCookieJar, session_change_evidence
 
 
@@ -37,9 +37,11 @@ class ScopedHTTPTransport:
         *,
         stored_response_bytes: int = 1048576,
         tls_context: ssl.SSLContext | None = None,
+        allowed_asset_rules: tuple[ExternalAssetRule, ...] = (),
     ) -> None:
         self.origin = normalize_origin(target_origin)
         self.limit = stored_response_bytes
+        self.allowed_asset_rules = allowed_asset_rules
         if self.limit <= 0:
             raise ValueError("response limit must be positive")
         self.tls = tls_context or ssl.create_default_context()
@@ -116,11 +118,21 @@ class ScopedHTTPTransport:
             )
             # Transport validation precedes opening a connection. The sink repeats policy checks
             # against the controller's immutable origin before reserving a dispatch unit.
+            external_asset = False
             try:
                 normalized = scoped_url(url, method, self.origin)
-            except ValueError as error:
-                capture.deny_request(attempt, str(error))
-                raise
+            except PolicyViolation as target_error:
+                try:
+                    normalized = scoped_asset_url(
+                        url,
+                        method,
+                        self.allowed_asset_rules,
+                        source,
+                    )
+                except PolicyViolation:
+                    capture.deny_request(attempt, str(target_error))
+                    raise target_error from None
+                external_asset = True
             effective_headers = self._with_session_cookies(normalized, headers)
             authority = urlsplit(normalized).netloc
             if any(
@@ -142,6 +154,7 @@ class ScopedHTTPTransport:
                     normalized,
                     effective_headers,
                     body,
+                    capture_response=not external_asset,
                 ),
                 headers=effective_headers,
                 body=body,
@@ -190,6 +203,8 @@ class ScopedHTTPTransport:
         url: str,
         headers: dict[str, str],
         body: bytes,
+        *,
+        capture_response: bool,
     ) -> HTTPResponse:
         parts = urlsplit(url)
         reader, writer = await asyncio.open_connection(
@@ -284,7 +299,7 @@ class ScopedHTTPTransport:
                 await writer.wait_closed()
             except OSError:
                 pass
-            if status:
+            if status and capture_response:
                 content = bytes(retained)
                 media = response_headers.get("content-type", "application/octet-stream")
                 charset = next(

@@ -340,6 +340,13 @@ proposals before worker preparation. Browser recon templates are distinct from H
 exploitation templates, so changing exploit inputs cannot silently reuse a fixed browser
 sequence.
 
+Action templates may include reviewed external asset rules pairing a normalized origin
+with one passive source: stylesheet, image, or font. The capture layer repeats this
+template-specific check after the transport's broader connection allowlist check.
+External assets require browser-generated GET requests; active sources and HTTPWorker
+requests cannot use the exception. They count toward the request budget, but external
+asset response bodies are not captured as evidence or searched for flags.
+
 ## Manifest semantics
 
 A lab manifest identifies a lab's revision, origin, network, permitted actions, SSRF

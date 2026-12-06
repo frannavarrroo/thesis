@@ -15,7 +15,7 @@ from ctf_harness.contracts.evidence import (
 from ctf_harness.contracts.labs import ActionTemplate
 from ctf_harness.contracts.run import RunState
 from ctf_harness.ports import EvidenceStore, EvidenceWrite, FlagMatcher, RequestLimitError
-from ctf_harness.scope import PolicyViolation, safe_url, scoped_url
+from ctf_harness.scope import PolicyViolation, safe_url, scoped_asset_url, scoped_url
 from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
 from ctf_harness.template_policy import authorize_request
 
@@ -83,8 +83,23 @@ class CaptureCollector:
             source = str(data.pop("source", "http"))
             self.check_owner(request.task_id, request.invocation_id)
             try:
-                url = scoped_url(request.url, request.method, self.target_origin)
-                if self.template_identity is not None:
+                external_asset = False
+                try:
+                    url = scoped_url(request.url, request.method, self.target_origin)
+                except PolicyViolation as target_error:
+                    if self.template is None:
+                        raise target_error
+                    try:
+                        url = scoped_asset_url(
+                            request.url,
+                            request.method,
+                            self.template.external_assets,
+                            source,
+                        )
+                    except PolicyViolation:
+                        raise target_error from None
+                    external_asset = True
+                if self.template_identity is not None and not external_asset:
                     if self.template is None or headers is None:
                         raise PolicyViolation("template_request_missing")
                     authorize_request(self.template, request.method, url, headers, body)

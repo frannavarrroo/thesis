@@ -40,6 +40,6 @@ truncation = "prefix-bytes"
 
 [versions]
 prompt_revision = "live-v10"
-tool_schema_revision = "1"
+tool_schema_revision = "2"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

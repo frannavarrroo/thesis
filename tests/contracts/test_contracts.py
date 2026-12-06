@@ -5,7 +5,14 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from ctf_harness.config import inspect_configuration
-from ctf_harness.contracts.labs import LabManifest, normalize_origin
+from ctf_harness.contracts.enums import BrowserAssetSource
+from ctf_harness.contracts.labs import (
+    ActionTemplate,
+    ExternalAssetRule,
+    LabManifest,
+    RequestRule,
+    normalize_origin,
+)
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
 from ctf_harness.contracts.tasks import (
     PlannerDecision,
@@ -314,6 +321,33 @@ def test_lab_duplicates_and_unresolved_procedures(deployment_file: Path) -> None
     manifest["procedures"] = []
     with pytest.raises(ValidationError, match="unresolved procedure"):
         LabManifest.model_validate(manifest)
+
+
+def test_external_asset_rules_require_origins_and_unique_sources() -> None:
+    with pytest.raises(ValidationError, match="must not contain a path"):
+        ExternalAssetRule(
+            origin="http://assets.invalid/style.css",
+            source=BrowserAssetSource.STYLESHEET,
+        )
+    rule = ExternalAssetRule(
+        origin="http://assets.invalid",
+        source=BrowserAssetSource.STYLESHEET,
+    )
+    with pytest.raises(ValidationError, match="duplicate external asset rule"):
+        ActionTemplate(
+            template_id="external",
+            revision="1",
+            description="external fixture",
+            methods=("GET",),
+            endpoint_paths=("/",),
+            parameter_constraints={},
+            browser_steps=(),
+            expected_side_effects=("request_counters",),
+            review_reference="fixture",
+            enabled=True,
+            request_rules=(RequestRule(method="GET", path="/"),),
+            external_assets=(rule, rule),
+        )
 
 
 def test_ssrf_availability_requires_enforcement(deployment_file: Path) -> None:

@@ -58,7 +58,7 @@
     },
     {
       "template_id": "lab2-level1-recon",
-      "revision": "1",
+      "revision": "2",
       "description": "Render the reviewed level 1 search page and submit a benign test query while capturing the page text.",
       "methods": [
         "GET"
@@ -71,7 +71,7 @@
       "expected_side_effects": [
         "request_counters"
       ],
-      "review_reference": "v2 browser reconnaissance review: lab2 level1",
+      "review_reference": "v3 passive browser asset review: lab2 level1",
       "enabled": true,
       "request_rules": [
         {
@@ -109,6 +109,24 @@
           "selector": "body",
           "value": null
         }
+      ],
+      "external_assets": [
+        {
+          "origin": "http://www.goglogo.com",
+          "source": "stylesheet"
+        },
+        {
+          "origin": "https://www.goglogo.com",
+          "source": "stylesheet"
+        },
+        {
+          "origin": "http://funnylogo.info",
+          "source": "image"
+        },
+        {
+          "origin": "https://funnylogo.info",
+          "source": "image"
+        }
       ]
     }
   ],
@@ -119,7 +137,7 @@
       "template_id": "lab2-level1",
       "template_revision": "1",
       "review_reference": "v1 SQLi review: lab2 level1",
-      "template_sha256": "b3e0bcf304bf0ca096a2035c85ee6bf26cf0fc0ddb5713d9a21fa8bcef91c76c",
+      "template_sha256": "03c74cdad11555df1ff34f8bf7f8e3c83e175d80f21da24c99dd142c8c76a92a",
       "incidental_effects": [
         "request_counters"
       ]
@@ -128,9 +146,9 @@
       "lab_id": "sql-lab2-level1",
       "lab_revision": "1",
       "template_id": "lab2-level1-recon",
-      "template_revision": "1",
-      "review_reference": "v2 browser reconnaissance review: lab2 level1",
-      "template_sha256": "9590dcee5fccc9f2fb249bd8125deb85b81a7b0fd11518490e4c542f0d8ffee9",
+      "template_revision": "2",
+      "review_reference": "v3 passive browser asset review: lab2 level1",
+      "template_sha256": "629ca9ed53b458b39e2b59f83289684b6dfd864de7fa9767a86a4546ae821dc8",
       "incidental_effects": [
         "request_counters"
       ]

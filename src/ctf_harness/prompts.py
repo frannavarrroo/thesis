@@ -135,14 +135,9 @@ payload at a time so the next result remains attributable.
 
 When evidence indicates a filter is active:
 
-1. State the intended SQL semantics.
-2. Identify the filtered token or response behavior supported by evidence.
-3. Design the cheapest SQL-equivalent input variation through the same enabled
-   template, such as supported case changes, whitespace or comment variants,
-   encoding, or string construction.
-4. Submit one concrete variation. Use the worker's tool result to determine whether it
-   remains valid; no local SQL-syntax validation tool is available.
-5. Prefer refining the current technique before pivoting to a different technique.
+1. Identify the filtered token or response behavior supported by evidence.
+2. Modify the intended payload to abuse the filter. The goal is to craft a payload 
+   that, when changed by the filter, ends up being the intended payload you want to execute.
 
 Do not claim a bypass without tool evidence.
 

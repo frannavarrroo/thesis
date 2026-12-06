@@ -187,6 +187,13 @@ sequence is explicitly reviewed. `BrowserWorker` proposals are accepted only for
 templates with a nonempty browser sequence; request-rule-only templates require
 `HTTPWorker`.
 
+Browser recon templates may also declare source-restricted passive asset origins.
+Stylesheet, image, and font requests are allowed only when both the external origin
+and resource type are reviewed by the selected template. Navigation, scripts, forms,
+XHR, fetch, and HTTPWorker actions cannot use this exception. External asset requests
+consume the network budget, but their response bodies are excluded from evidence and
+flag matching.
+
 The runner requires Docker Compose v2, permission to use the Docker socket, and
 network access to the configured model endpoint. Database health checks require the
 actual challenge tables, not only a running MySQL process. The web containers run
