@@ -19,6 +19,7 @@ from ctf_harness.contracts.tasks import (
     TaskRecord,
     ToolResult,
 )
+from ctf_harness.reviewed_assessment import reviewed_findings_for
 from ctf_harness.sqli_assessment import sqli_findings_for
 
 
@@ -135,3 +136,99 @@ def test_reviewed_sqli_observable_confirms_finding(deployment_file: Path) -> Non
 def test_unregistered_flag_does_not_confirm(deployment_file: Path) -> None:
     state, task = confirmed_state(deployment_file, flag="FAMAF{GUESSED}")
     assert sqli_findings_for(state, task) == ()
+
+
+def test_reviewed_ssrf_observable_confirms_class_specific_finding(deployment_file: Path) -> None:
+    inspection = inspect_configuration(deployment_file.parent / "deployment.live.example.toml")
+    lab = next(item for item in inspection.labs if item.lab_id == "ssrf-lab5")
+    expected = next(item for item in lab.observables if item.observable_id == "lab5-proxy-flag")
+    matched = str(expected.expected)
+    content = matched.encode()
+    digest = hashlib.sha256(content).hexdigest()
+    metadata = EvidenceMetadata(
+        evidence_id="evidence-ssrf",
+        captured_at=datetime.now(UTC),
+        task_id="task-ssrf",
+        invocation_id="invocation-ssrf",
+        content_hash=digest,
+        artifact_location=f"sha256:{digest}",
+        kind="response_body",
+        media_type="text/plain",
+        encoding="utf-8",
+        stored_bytes=len(content),
+        truncated=False,
+    )
+    task = TaskRecord(
+        task_id="task-ssrf",
+        creation_iteration=1,
+        phase=Phase.EXPLOITATION,
+        objective="reviewed proxy probe",
+        proposal=TaskProposal(
+            worker=Worker.HTTP,
+            vulnerability_class="ssrf",
+            template_id="lab5-proxy",
+            template_revision="1",
+            inputs={"url": "http://flag-service/flag"},
+            evidence_dependencies=(),
+        ),
+        context_fingerprint="1" * 64,
+        action_fingerprint="2" * 64,
+        action_identity_fingerprint="3" * 64,
+        status=TaskStatus.EXECUTING,
+        tool_specification=HTTPRequest(
+            kind="http",
+            method="POST",
+            url=lab.target_origin + "/proxy.php",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            body="url=http%3A%2F%2Fflag-service%2Fflag",
+        ),
+        tool_result=ToolResult(
+            task_id="task-ssrf",
+            invocation_id="invocation-ssrf",
+            evidence_ids=("evidence-ssrf",),
+        ),
+    )
+    state = initial_state(
+        "run-ssrf",
+        RunInputs(
+            target_url=lab.target_origin + "/",
+            max_iterations=5,
+            flag_regex=r"FAMAF\{[^}]+\}",
+        ),
+        inspection,
+    )
+    state = RunState.model_validate(
+        state.model_dump()
+        | {
+            "iterations_used": 3,
+            "active_task_id": "task-ssrf",
+            "tasks": (task,),
+            "evidence_index": (metadata,),
+            "flag_matches": (
+                FlagMatch(
+                    evidence_id="evidence-ssrf",
+                    start=0,
+                    end=len(matched),
+                    text=matched,
+                ),
+            ),
+            "execution_events": (
+                ExecutionEvent(
+                    event_id="tool-start",
+                    timestamp=datetime.now(UTC),
+                    kind="invocation_start",
+                    iteration=3,
+                    task_id="task-ssrf",
+                    details={
+                        "invocation_id": "invocation-ssrf",
+                        "node": "tool",
+                    },
+                ),
+            ),
+        }
+    )
+    findings = reviewed_findings_for(state, task)
+    assert len(findings) == 1
+    assert findings[0].vulnerability_class.value == "ssrf"
+    assert findings[0].affected_parameter == "url"
+    assert findings[0].validation_procedure_id == "lab5-proxy-validation"

@@ -158,6 +158,9 @@ def inspect_configuration(path: Path) -> InspectionResult:
     ids = [lab.lab_id for lab in labs]
     if len(set(ids)) != len(ids):
         raise ValueError("duplicate lab ID")
+    labels = [lab.agent_label for lab in labs]
+    if len(set(labels)) != len(labels):
+        raise ValueError("duplicate agent label")
     path_owners: dict[tuple[str, str], str] = {}
     for lab in labs:
         for template in lab.action_templates:

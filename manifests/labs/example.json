@@ -1,6 +1,7 @@
 {
-  "schema_version": "1",
+  "schema_version": "2",
   "lab_id": "synthetic-example",
+  "agent_label": "synthetic",
   "revision": "1",
   "target_origin": "http://example.invalid:8080",
   "network_id": "unconfigured",
@@ -33,6 +34,10 @@
           "path": "/"
         }
       ],
+      "allowed_vulnerability_classes": [
+        "reconnaissance"
+      ],
+      "ssrf_destination_fields": [],
       "browser_sequence": [
         {
           "operation": "capture_text",
@@ -49,7 +54,7 @@
       "template_id": "synthetic",
       "template_revision": "1",
       "review_reference": "synthetic browser review",
-      "template_sha256": "8223d478122c33ee68cf10ba1449be3b0207d374244e532c90d5d98c8a1ab283",
+      "template_sha256": "af413eca990e8cf45c3757f482bed00f937ee847f79c5981c4595c5af2af88ef",
       "incidental_effects": [
         "request_counters"
       ]

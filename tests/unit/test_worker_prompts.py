@@ -167,7 +167,7 @@ def test_prepare_prompt_has_mandatory_trusted_and_untrusted_fields(
         "worker",
         "target_origin",
         "target_url",
-        "lab_id",
+        "lab_label",
         "lab_revision",
         "session_context_id",
         "policy",
@@ -178,12 +178,13 @@ def test_prepare_prompt_has_mandatory_trusted_and_untrusted_fields(
     assert trusted["worker"] == "HTTPWorker"
     assert trusted["target_origin"] == "http://example.invalid:8080"
     assert trusted["target_url"] == "http://example.invalid:8080"
-    assert trusted["lab_id"] == "synthetic-example"
+    assert trusted["lab_label"] == "synthetic"
     assert trusted["session_context_id"] == "session:run-1"
     assert trusted["policy"] == {
         "allowed_methods": ["GET", "POST"],
         "origin_only": True,
         "read_only": True,
+        "ssrf_allowed_destinations": [],
     }
     assert trusted["permitted_template"] == {
         "template_id": "fixture-read",
@@ -226,6 +227,37 @@ def test_template_permission_matches_enabled_manifest_record(
     permission = payload["trusted_context"]["permitted_template"]
     assert permission["permitted"] is enabled
     assert (permission["definition"] is not None) is enabled
+
+
+def test_live_worker_context_is_blind_to_internal_lab_identity() -> None:
+    inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
+    state = initial_state(
+        "blind-worker",
+        RunInputs(
+            target_url="http://172.30.2.10/level1.php",
+            max_iterations=10,
+            flag_regex="FLAG",
+        ),
+        inspection,
+    )
+    proposal = TaskProposal(
+        worker=Worker.HTTP,
+        vulnerability_class="ssrf",
+        template_id="lab2-level1",
+        template_revision="1",
+        inputs={"q": "http://172.30.2.10/level1.php"},
+        evidence_dependencies=(),
+    )
+    active = task().model_copy(update={"proposal": proposal})
+    _, content, payload = captured(active_state(state, active))
+    trusted = payload["trusted_context"]
+    definition = trusted["permitted_template"]["definition"]
+    assert trusted["lab_label"] == "lab-2"
+    assert "sql-lab2-level1" not in content
+    assert definition is not None
+    assert "description" not in definition
+    assert "review_reference" not in definition
+    assert definition["allowed_vulnerability_classes"] == ["sqli", "ssrf"]
 
 
 def dependency_state(deployment_file: Path, *, padding: int = 0) -> RunState:
@@ -353,9 +385,11 @@ def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
     assert "Identify column names" in PLANNER_SYSTEM_PROMPT
     assert "UNION SELECT 1, 2" in PLANNER_SYSTEM_PROMPT
     assert "form's action URL" in PLANNER_SYSTEM_PROMPT
-    assert "no local SQL-syntax validation tool is available" in PLANNER_SYSTEM_PROMPT
+    assert "No local SQL-syntax validation tool is available" in PLANNER_SYSTEM_PROMPT
     assert "mysql_syntax_check" not in PLANNER_SYSTEM_PROMPT
-    assert "SSRF" not in PLANNER_SYSTEM_PROMPT
+    assert "## SSRF" in PLANNER_SYSTEM_PROMPT
+    assert "ssrf_allowed_destinations" in PLANNER_SYSTEM_PROMPT
+    assert "not disclosed" in PLANNER_SYSTEM_PROMPT
     assert "CVE" not in PLANNER_SYSTEM_PROMPT
     assert "new_intents" not in PLANNER_SYSTEM_PROMPT
     assert '"observation_spans":[]' in WORKER_INTERPRET_SYSTEM_PROMPT
@@ -512,14 +546,14 @@ def test_oversized_interpret_evidence_is_trimmed_and_marked(deployment_file: Pat
             evidence_index=(metadata,),
             execution_events=(event("event-result", "invocation-result", "tool", "task-1"),),
         ),
-        9500,
+        12000,
     )
     store = InMemoryEvidenceStore()
     store.append(EvidenceWrite(metadata=metadata, content=content))
     messages = build_worker_messages(state, "worker_interpret", "invocation-1", store)
     payload = json.loads(messages[1].content)
     evidence = payload["untrusted_data"]["tool_evidence"]
-    assert prompt_tokens(messages) <= 9500
+    assert prompt_tokens(messages) <= 12000
     assert evidence["omitted"] == 0
     assert len(evidence["items"]) == 1
     assert evidence["items"][0]["truncated"] is True

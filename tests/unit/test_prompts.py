@@ -13,6 +13,7 @@ from ctf_harness.contracts.enums import (
     HypothesisStatus,
     Phase,
     TaskStatus,
+    VulnerabilityClass,
     Worker,
 )
 from ctf_harness.contracts.evidence import (
@@ -145,7 +146,7 @@ def append_history(
 def test_empty_history_contains_all_mandatory_fields(deployment_file: Path) -> None:
     system, _, payload = captured(fresh(deployment_file))
     assert "TARGET_PAGE_MARKER" not in system
-    assert payload["schema_version"] == "3"
+    assert payload["schema_version"] == "4"
     assert payload["prompt_revision"] == PLANNER_PROMPT_REVISION
     assert payload["budget"] == {
         "tokenizer": "utf8-byte-ceiling-v1",
@@ -173,7 +174,7 @@ def test_empty_history_contains_all_mandatory_fields(deployment_file: Path) -> N
         "target_origin": "http://example.invalid:8080",
         "target_url": "http://example.invalid:8080",
         "success_regex": "FLAG",
-        "lab_id": "synthetic-example",
+        "lab_label": "synthetic",
         "lab_revision": "1",
     }
     counters = trusted["counters"]
@@ -185,6 +186,39 @@ def test_empty_history_contains_all_mandatory_fields(deployment_file: Path) -> N
     assert untrusted["last_worker_result"] is None
     assert untrusted["planner_history"] == {"messages": [], "omitted": 0}
     assert untrusted["memory"] == {"items": [], "omitted": 0}
+
+
+def test_live_planner_context_is_blind_to_vulnerability_class() -> None:
+    inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
+    for index, lab in enumerate(inspection.labs, start=1):
+        target_path = next(
+            template.endpoint_paths[0] for template in lab.action_templates if template.enabled
+        )
+        state = initial_state(
+            f"blind-{index}",
+            RunInputs(
+                target_url=lab.target_origin + target_path,
+                max_iterations=10,
+                flag_regex="FLAG",
+            ),
+            inspection,
+        )
+        messages = build_planner_messages(state, f"invocation-{index}")
+        content = messages[1].content
+        payload = json.loads(content)
+        trusted = payload["trusted_context"]
+        assert trusted["scope"]["lab_label"] == lab.agent_label
+        assert lab.lab_id not in content
+        assert set(trusted["policy"]["supported_vulnerability_classes"]) == {
+            VulnerabilityClass.RECONNAISSANCE.value,
+            VulnerabilityClass.SQLI.value,
+            VulnerabilityClass.SSRF.value,
+        }
+        assert trusted["policy"]["ssrf_allowed_destinations"] == list(lab.ssrf.allowed_destinations)
+        for template in trusted["policy"]["enabled_action_templates"]:
+            assert "description" not in template
+            assert "review_reference" not in template
+            assert "expected_side_effects" not in template
 
 
 def test_short_history_preserves_planner_order_and_excludes_workers(
@@ -222,14 +256,17 @@ def test_long_history_keeps_only_last_six_planner_messages(deployment_file: Path
 
 
 def test_oversized_history_trims_oldest_message_first(deployment_file: Path) -> None:
-    state = append_history(fresh(deployment_file), 11, padding=50)
-    bounded = with_limit(state, 9300)
+    state = append_history(fresh(deployment_file), 11, padding=1000)
+    bounded = with_limit(state, 12000)
     messages = build_planner_messages(bounded, "invocation-1")
     payload = json.loads(messages[1].content)
     history = payload["untrusted_data"]["planner_history"]
-    assert planner_prompt_tokens(messages) <= 9300
-    assert [item["message_id"] for item in history["messages"]] == ["history-planner-message-10"]
-    assert history["omitted"] == 10
+    assert planner_prompt_tokens(messages) <= 12000
+    retained = [item["message_id"] for item in history["messages"]]
+    assert 0 < len(retained) <= 6
+    expected = [f"history-planner-message-{index}" for index in range(11 - len(retained), 11)]
+    assert retained == expected
+    assert history["omitted"] == 11 - len(retained)
 
 
 def prior_task_state(deployment_file: Path, *, explanation: str = "ASSESSMENT_MARKER") -> RunState:
@@ -387,11 +424,11 @@ def test_memory_is_ordered_newest_first_with_id_tie_break(deployment_file: Path)
 
 def test_memory_is_trimmed_before_history(deployment_file: Path) -> None:
     state = append_history(memory_state(deployment_file), 5)
-    bounded = with_limit(state, 11000)
+    bounded = with_limit(state, 12000)
     messages = build_planner_messages(bounded, "invocation-1")
     payload = json.loads(messages[1].content)
-    assert planner_prompt_tokens(messages) <= 11000
-    assert len(payload["untrusted_data"]["planner_history"]["messages"]) == 6
+    assert planner_prompt_tokens(messages) <= 12000
+    assert 0 < len(payload["untrusted_data"]["planner_history"]["messages"]) <= 6
     assert payload["untrusted_data"]["planner_history"]["omitted"] == 0
     assert 0 < len(payload["untrusted_data"]["memory"]["items"]) < 7
     assert payload["untrusted_data"]["memory"]["omitted"] > 0

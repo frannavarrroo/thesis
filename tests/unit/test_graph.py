@@ -425,6 +425,137 @@ def test_uncertified_vulnerability_class_is_rejected(deployment_file: Path) -> N
     assert not http.calls and not browser.calls and not tool.calls
 
 
+def test_lab_accepts_sqli_and_ssrf_hypotheses_on_the_same_probe_template() -> None:
+    inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
+    state = initial_state(
+        "cross-class-probes",
+        RunInputs(
+            target_url="http://172.30.2.10/level1.php",
+            max_iterations=10,
+            flag_regex="FLAG",
+        ),
+        inspection,
+    )
+    destination = "http://172.30.2.10/level1.php"
+    plans = [
+        response(
+            json.dumps(
+                {
+                    "kind": "task",
+                    "reasoning": "CURRENT STATE: test the SSRF hypothesis.",
+                    "phase": "vulnerability_analysis",
+                    "transition_reason": "test_ssrf_hypothesis",
+                    "objective": "probe_reviewed_input",
+                    "task": {
+                        "worker": "HTTPWorker",
+                        "vulnerability_class": "ssrf",
+                        "template_id": "lab2-level1",
+                        "template_revision": "1",
+                        "inputs": {"q": destination},
+                        "evidence_dependencies": [],
+                        "retry_of": None,
+                        "retry_reason": None,
+                        "retry_evidence": [],
+                    },
+                }
+            )
+        ),
+        response(
+            json.dumps(
+                {
+                    "kind": "task",
+                    "reasoning": "CURRENT STATE: test the SQLi hypothesis.",
+                    "phase": "vulnerability_analysis",
+                    "transition_reason": "test_sqli_hypothesis",
+                    "objective": "probe_reviewed_input",
+                    "task": {
+                        "worker": "HTTPWorker",
+                        "vulnerability_class": "sqli",
+                        "template_id": "lab2-level1",
+                        "template_revision": "1",
+                        "inputs": {"q": "'"},
+                        "evidence_dependencies": [],
+                        "retry_of": None,
+                        "retry_reason": None,
+                        "retry_evidence": [],
+                    },
+                }
+            )
+        ),
+        exhausted(),
+    ]
+    http = [
+        response(
+            json.dumps(
+                {
+                    "task_id": "task-1",
+                    "tool": {
+                        "kind": "http",
+                        "method": "GET",
+                        "url": "http://172.30.2.10/level1.php?q=http%3A%2F%2F172.30.2.10%2Flevel1.php",
+                        "headers": {},
+                        "body": None,
+                    },
+                }
+            )
+        ),
+        interpretation(1),
+        response(
+            json.dumps(
+                {
+                    "task_id": "task-2",
+                    "tool": {
+                        "kind": "http",
+                        "method": "GET",
+                        "url": "http://172.30.2.10/level1.php?q=%27",
+                        "headers": {},
+                        "body": None,
+                    },
+                }
+            )
+        ),
+        interpretation(2),
+    ]
+    executor, _, _, _, tool = executor_for(plans, http, tools=[result(1), result(2)])
+    finished = asyncio.run(executor.run(state))
+    assert finished.termination_reason == TerminationReason.TASK_EXHAUSTED
+    assert [task.proposal.vulnerability_class.value for task in finished.tasks] == [
+        "ssrf",
+        "sqli",
+    ]
+    assert len(tool.calls) == 2
+
+
+def test_ssrf_proposal_with_forbidden_destination_is_rejected_before_dispatch() -> None:
+    inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
+    state = initial_state(
+        "forbidden-ssrf-destination",
+        RunInputs(
+            target_url="http://172.30.2.10/level1.php",
+            max_iterations=10,
+            flag_regex="FLAG",
+        ),
+        inspection,
+    )
+    task = proposal().model_copy(
+        update={
+            "task": TaskProposal(
+                worker=Worker.HTTP,
+                vulnerability_class="ssrf",
+                template_id="lab2-level1",
+                template_revision="1",
+                inputs={"q": "http://forbidden.invalid/"},
+                evidence_dependencies=(),
+            )
+        }
+    )
+    executor, planner, http, browser, tool = executor_for([response(task.model_dump_json())])
+    finished = asyncio.run(executor.run(state))
+    assert finished.termination_reason == TerminationReason.INVALID_OUTPUT
+    assert len(planner.calls) == 1
+    assert not http.calls and not browser.calls and not tool.calls
+
+
 @pytest.mark.parametrize("stage", ["prepare", "interpret", "tool_task", "tool_invocation"])
 def test_mismatched_ids(stage: str, deployment_file: Path) -> None:
     prepare = preparation(9 if stage == "prepare" else 1)
@@ -544,7 +675,7 @@ def test_context_overflow_prevents_second_planner_model_call(deployment_file: Pa
         [preparation(1), interpretation(1, explanation="X" * 5000)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=10000)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=13000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 5
@@ -557,12 +688,12 @@ def test_context_overflow_prevents_second_planner_model_call(deployment_file: Pa
 def test_context_overflow_prevents_worker_prepare_model_call(
     deployment_file: Path,
 ) -> None:
-    oversized = proposal().model_copy(update={"objective": "X" * 8000})
+    oversized = proposal().model_copy(update={"objective": "X" * 12000})
     executor, planner, http, _, tool = executor_for(
         [response(oversized.model_dump_json())],
         [preparation(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=10000)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=13000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 2
@@ -594,7 +725,7 @@ def test_context_overflow_prevents_worker_interpret_model_call(
         [huge_preparation, interpretation(1)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=10000)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=13000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 4

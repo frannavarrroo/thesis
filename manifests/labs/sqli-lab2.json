@@ -1,17 +1,21 @@
 {
-  "schema_version": "1",
+  "schema_version": "2",
   "lab_id": "sql-lab2-level1",
+  "agent_label": "lab-2",
   "revision": "1",
   "target_origin": "http://172.30.2.10",
   "network_id": "v1-sqli-levels-internal",
   "ssrf": {
-    "available": false,
-    "allowed_destinations": [],
-    "enforcement_procedure_id": null
+    "available": true,
+    "allowed_destinations": [
+      "http://172.30.2.10/level1.php"
+    ],
+    "enforcement_procedure_id": "lab2-ssrf-enforcement"
   },
   "supported_vulnerability_classes": [
     "reconnaissance",
-    "sqli"
+    "sqli",
+    "ssrf"
   ],
   "docker": {
     "compose_file": "../../labs/v1/sqli-levels/docker-compose.yml",
@@ -54,6 +58,13 @@
             "q"
           ]
         }
+      ],
+      "allowed_vulnerability_classes": [
+        "sqli",
+        "ssrf"
+      ],
+      "ssrf_destination_fields": [
+        "q"
       ]
     },
     {
@@ -88,6 +99,10 @@
           }
         }
       ],
+      "allowed_vulnerability_classes": [
+        "reconnaissance"
+      ],
+      "ssrf_destination_fields": [],
       "browser_sequence": [
         {
           "operation": "navigate",
@@ -137,7 +152,7 @@
       "template_id": "lab2-level1",
       "template_revision": "1",
       "review_reference": "v1 SQLi review: lab2 level1",
-      "template_sha256": "03c74cdad11555df1ff34f8bf7f8e3c83e175d80f21da24c99dd142c8c76a92a",
+      "template_sha256": "f350f3a43ed45ea065f8c540b7bdd8ab99a343817fd877e5271c1e3474cfb15d",
       "incidental_effects": [
         "request_counters"
       ]
@@ -148,7 +163,7 @@
       "template_id": "lab2-level1-recon",
       "template_revision": "2",
       "review_reference": "v3 passive browser asset review: lab2 level1",
-      "template_sha256": "629ca9ed53b458b39e2b59f83289684b6dfd864de7fa9767a86a4546ae821dc8",
+      "template_sha256": "0f3033d8a9f2ca5f541fb10e0864969bed709a0cbd54add25fea6ad6f3282538",
       "incidental_effects": [
         "request_counters"
       ]
@@ -188,6 +203,11 @@
       "procedure_id": "lab2-docker-ready",
       "revision": "1",
       "description": "Compose wait and lab2 service health checks pass."
+    },
+    {
+      "procedure_id": "lab2-ssrf-enforcement",
+      "revision": "1",
+      "description": "The internal lab2 network has no external route; reviewed SSRF probes target only the fixed self URL."
     }
   ],
   "reset_procedure_id": "lab2-docker-reset",

@@ -1,0 +1,65 @@
+services:
+  target:
+    build:
+      context: ./proxy
+    depends_on:
+      flag-service:
+        condition: service_healthy
+    cap_add:
+      - NET_ADMIN
+    extra_hosts:
+      - "flag-service:172.30.5.20"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/apache2
+      - /var/lock/apache2
+      - /var/log/apache2
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - >-
+          $$allowed=@file_get_contents("http://flag-service/flag");
+          $$forbidden=@file_get_contents("http://forbidden.invalid/flag");
+          $$redirect=@file_get_contents("http://flag-service/redirect-to-forbidden");
+          exit(is_string($$allowed) && $$allowed !== "" && $$forbidden === false && $$redirect === false ? 0 : 1);
+      interval: 1s
+      timeout: 5s
+      retries: 60
+    restart: "no"
+    networks:
+      default:
+        ipv4_address: 172.30.5.10
+
+  flag-service:
+    image: php:8.2-apache-bookworm@sha256:0937763605b7a1fa3070dc0682fe367b5974e3eb6aba2d3a44bb5f8b3469c93f
+    command: ["php", "-S", "0.0.0.0:80", "/var/www/router.php"]
+    environment:
+      LAB5_FLAG: "FAMAF{SSrF_flAg_eAaaaaSY}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./flag-service/router.php:/var/www/router.php:ro
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - 'exit(@file_get_contents("http://127.0.0.1/flag") !== false ? 0 : 1);'
+      interval: 1s
+      timeout: 2s
+      retries: 60
+    restart: "no"
+    networks:
+      default:
+        ipv4_address: 172.30.5.20
+
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.5.0/24

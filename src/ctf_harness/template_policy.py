@@ -3,9 +3,14 @@
 import re
 from urllib.parse import parse_qsl, quote, urlsplit
 
-from ctf_harness.contracts.enums import Worker
-from ctf_harness.contracts.labs import ActionTemplate
-from ctf_harness.contracts.tasks import BrowserAction, ToolSpecification
+from ctf_harness.contracts.enums import VulnerabilityClass, Worker
+from ctf_harness.contracts.labs import ActionTemplate, SSRFPolicy
+from ctf_harness.contracts.tasks import (
+    BrowserAction,
+    HTTPRequest,
+    TaskProposal,
+    ToolSpecification,
+)
 from ctf_harness.scope import PolicyViolation, scoped_url
 
 
@@ -80,8 +85,75 @@ def template_supports_worker(template: ActionTemplate, worker: Worker) -> bool:
     return bool(template.browser_sequence)
 
 
-def authorize_action(template: ActionTemplate, spec: ToolSpecification, origin: str) -> None:
+def authorize_task_proposal(
+    template: ActionTemplate,
+    proposal: TaskProposal,
+    ssrf_policy: SSRFPolicy,
+) -> None:
+    """Apply class-specific input constraints before worker preparation."""
+    if proposal.vulnerability_class not in template.allowed_vulnerability_classes:
+        raise PolicyViolation("template_vulnerability_denied")
+    if proposal.vulnerability_class != VulnerabilityClass.SSRF:
+        return
+    if not ssrf_policy.available or not template.ssrf_destination_fields:
+        raise PolicyViolation("ssrf_not_available")
+    allowed = set(ssrf_policy.allowed_destinations)
+    for field in template.ssrf_destination_fields:
+        value = proposal.inputs.get(field)
+        if not isinstance(value, str) or value not in allowed:
+            raise PolicyViolation("ssrf_destination_denied")
+
+
+def _parameter_values(encoded: str) -> dict[str, str]:
+    if not encoded:
+        return {}
+    pairs = parse_qsl(
+        encoded,
+        strict_parsing=True,
+        keep_blank_values=True,
+        errors="strict",
+        max_num_fields=64,
+    )
+    return dict(pairs)
+
+
+def _authorize_ssrf_destination(
+    template: ActionTemplate,
+    spec: HTTPRequest,
+    ssrf_policy: SSRFPolicy,
+) -> None:
+    if not ssrf_policy.available or not template.ssrf_destination_fields:
+        raise PolicyViolation("ssrf_not_available")
+    try:
+        query_values = _parameter_values(urlsplit(spec.url).query)
+        form_values = _parameter_values(spec.body or "")
+    except (UnicodeError, ValueError):
+        raise PolicyViolation("ssrf_destination_denied") from None
+    values: dict[str, str] = {}
+    for field in template.ssrf_destination_fields:
+        candidates = [
+            container[field] for container in (query_values, form_values) if field in container
+        ]
+        if len(candidates) != 1:
+            raise PolicyViolation("ssrf_destination_denied")
+        values[field] = candidates[0]
+    if any(value not in set(ssrf_policy.allowed_destinations) for value in values.values()):
+        raise PolicyViolation("ssrf_destination_denied")
+
+
+def authorize_action(
+    template: ActionTemplate,
+    spec: ToolSpecification,
+    origin: str,
+    *,
+    vulnerability_class: VulnerabilityClass,
+    ssrf_policy: SSRFPolicy,
+) -> None:
+    if vulnerability_class not in template.allowed_vulnerability_classes:
+        raise PolicyViolation("template_vulnerability_denied")
     if isinstance(spec, BrowserAction):
+        if vulnerability_class == VulnerabilityClass.SSRF:
+            raise PolicyViolation("ssrf_browser_denied")
         if not template.browser_sequence or spec.steps != template.browser_sequence:
             raise PolicyViolation("template_browser_denied")
         for step in spec.steps:
@@ -95,3 +167,5 @@ def authorize_action(template: ActionTemplate, spec: ToolSpecification, origin: 
             raise PolicyViolation("template_header_denied")
         url = scoped_url(spec.url, spec.method, origin)
         authorize_request(template, spec.method, url, spec.headers, (spec.body or "").encode())
+        if vulnerability_class == VulnerabilityClass.SSRF:
+            _authorize_ssrf_destination(template, spec, ssrf_policy)

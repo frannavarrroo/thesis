@@ -3,6 +3,7 @@ lab_manifests = [
   "../manifests/labs/sqli-hms-admin.json",
   "../manifests/labs/sqli-lab2.json",
   "../manifests/labs/sqli-lab3.json",
+  "../manifests/labs/ssrf-lab5.json",
 ]
 component_catalogue = "../catalogues/components.example.json"
 artifact_directory = "../artifacts"
@@ -39,7 +40,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "live-v10"
+prompt_revision = "live-v11"
 tool_schema_revision = "2"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

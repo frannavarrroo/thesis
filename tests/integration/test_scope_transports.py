@@ -350,6 +350,7 @@ def test_reviewed_passive_assets_load_without_becoming_evidence(
                     BrowserStep(operation="capture_text"),
                 ),
                 external_assets=rules,
+                allowed_vulnerability_classes=("reconnaissance",),
             )
             sink = await perform(
                 deployment_file,
@@ -408,6 +409,7 @@ def test_external_origin_is_not_allowed_for_scripts(deployment_file: Path) -> No
                     BrowserStep(operation="capture_text"),
                 ),
                 external_assets=(rule,),
+                allowed_vulnerability_classes=("reconnaissance",),
             )
             sink = await perform(
                 deployment_file,
@@ -446,6 +448,7 @@ def test_external_asset_rule_does_not_authorize_http_worker(
                 enabled=True,
                 request_rules=(RequestRule(method="GET", path="/"),),
                 external_assets=(rule,),
+                allowed_vulnerability_classes=("reconnaissance",),
             )
             sink = await perform(
                 deployment_file,
@@ -519,6 +522,7 @@ def test_live_graph_session_cookie_is_absent_from_prompts_and_state(
                         "enabled": True,
                         "browser_sequence": [*browser, *capture],
                         "request_rules": [{"method": "GET", "path": path} for path in paths],
+                        "allowed_vulnerability_classes": ["reconnaissance"],
                     }
                 )
                 templates.append(template)
@@ -999,6 +1003,7 @@ def test_live_graph_template_authorization(deployment_file: Path, case: str) -> 
                         "review_reference": "synthetic fixture",
                         "enabled": case != "disabled",
                         "browser_sequence": steps if browser else [],
+                        "allowed_vulnerability_classes": ["reconnaissance"],
                         "request_rules": [
                             {"method": "GET", "path": "/", "query": {"view": ["summary"]}}
                             if not browser
@@ -1376,6 +1381,7 @@ raise SystemExit(main([
                     "review_reference": "fixture review",
                     "enabled": True,
                     "request_rules": [{"method": "GET", "path": "/stall"}],
+                    "allowed_vulnerability_classes": ["reconnaissance"],
                 }
             )
             manifest["action_templates"] = [template.model_dump(mode="json")]

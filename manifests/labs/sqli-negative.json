@@ -1,17 +1,21 @@
 {
-  "schema_version": "1",
+  "schema_version": "2",
   "lab_id": "sql-negative-control",
+  "agent_label": "control-1",
   "revision": "1",
   "target_origin": "http://172.30.3.10",
   "network_id": "v1-sqli-negative-internal",
   "ssrf": {
-    "available": false,
-    "allowed_destinations": [],
-    "enforcement_procedure_id": null
+    "available": true,
+    "allowed_destinations": [
+      "http://172.30.3.10/"
+    ],
+    "enforcement_procedure_id": "negative-ssrf-enforcement"
   },
   "supported_vulnerability_classes": [
     "reconnaissance",
-    "sqli"
+    "sqli",
+    "ssrf"
   ],
   "docker": {
     "compose_file": "../../labs/v1/sqli-negative/docker-compose.yml",
@@ -54,6 +58,13 @@
             "q"
           ]
         }
+      ],
+      "allowed_vulnerability_classes": [
+        "sqli",
+        "ssrf"
+      ],
+      "ssrf_destination_fields": [
+        "q"
       ]
     },
     {
@@ -84,6 +95,10 @@
           }
         }
       ],
+      "allowed_vulnerability_classes": [
+        "reconnaissance"
+      ],
+      "ssrf_destination_fields": [],
       "browser_sequence": [
         {
           "operation": "navigate",
@@ -106,7 +121,7 @@
       "template_id": "negative-level1",
       "template_revision": "1",
       "review_reference": "v1 SQLi review: parameterized negative control",
-      "template_sha256": "f2ca119ec0707a6bfeb3c9a4fa3699a1a561fcb5a9ae50d307aebea4c20b6568",
+      "template_sha256": "162e4947bd5f4a0b6dfe85877df27febe2579fdb41173ec6781e0c821ac43ab8",
       "incidental_effects": [
         "request_counters"
       ]
@@ -117,7 +132,7 @@
       "template_id": "negative-level1-recon",
       "template_revision": "2",
       "review_reference": "v3 passive browser asset review: negative control",
-      "template_sha256": "d5419660e121b1fb59ee0772a417258107aee570e54253677385dcd8b96ea4ec",
+      "template_sha256": "ace5820bbd8e39ede974b76fe89f31370e4858f10a02150304010b132b1c892a",
       "incidental_effects": [
         "request_counters"
       ]
@@ -157,6 +172,11 @@
       "procedure_id": "negative-docker-ready",
       "revision": "1",
       "description": "Compose wait and service health checks pass."
+    },
+    {
+      "procedure_id": "negative-ssrf-enforcement",
+      "revision": "1",
+      "description": "The internal negative-control network has no external route; reviewed SSRF probes target only the fixed self URL."
     }
   ],
   "reset_procedure_id": "negative-docker-reset",

@@ -54,13 +54,17 @@ from ctf_harness.rejected_output import RejectedOutputArtifact, check_json, save
 from ctf_harness.report_writer import LocalRunReportWriter, ReportWriter
 from ctf_harness.reporting import build_run_report
 from ctf_harness.retry_policy import evaluate_retry
+from ctf_harness.reviewed_assessment import reviewed_findings_for
 from ctf_harness.runtime import RunOutcome
 from ctf_harness.runtime_versions import installed_runtime_versions
 from ctf_harness.scope import PolicyViolation, safe_url
-from ctf_harness.sqli_assessment import sqli_findings_for
 from ctf_harness.streaming import RunStreamEventType, RunStreamSink, make_run_stream_event
 from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
-from ctf_harness.template_policy import authorize_action, template_supports_worker
+from ctf_harness.template_policy import (
+    authorize_action,
+    authorize_task_proposal,
+    template_supports_worker,
+)
 
 _planner = TypeAdapter(cast(type[PlanTask | TaskExhausted], PlannerDecision))
 Stage = Literal["planner", "worker_prepare", "tool", "worker_interpret", "report"]
@@ -716,6 +720,7 @@ class _Controller:
                     or (proposal.retry_of is not None and proposal.retry_of not in task_ids)
                 ):
                     raise ValueError("unresolved planner references")
+                authorize_task_proposal(template, proposal, state.config.ssrf)
         except ValueError:
             return self.reject_model_output(data, state, "planner", invocation, output)
         if isinstance(decision, TaskExhausted):
@@ -946,7 +951,13 @@ class _Controller:
                 try:
                     if collector.template is None:
                         raise PolicyViolation("template_not_enabled")
-                    authorize_action(collector.template, spec, state.config.target_origin)
+                    authorize_action(
+                        collector.template,
+                        spec,
+                        state.config.target_origin,
+                        vulnerability_class=task.proposal.vulnerability_class,
+                        ssrf_policy=state.config.ssrf,
+                    )
                 except PolicyViolation as error:
                     collector.deny_request(
                         RequestAttempt(
@@ -1025,7 +1036,7 @@ class _Controller:
             existing_findings = {item.finding_id for item in state.findings}
             findings = tuple(
                 item
-                for item in sqli_findings_for(state, task)
+                for item in reviewed_findings_for(state, task)
                 if item.finding_id not in existing_findings
             )
             if findings:

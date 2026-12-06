@@ -11,7 +11,7 @@ from ctf_harness.config import (
     configuration_path,
     inspect_configuration,
 )
-from ctf_harness.contracts.enums import Worker
+from ctf_harness.contracts.enums import VulnerabilityClass, Worker
 from ctf_harness.contracts.labs import ActionTemplate
 from ctf_harness.contracts.run import RunInputs, initial_state
 from ctf_harness.contracts.tasks import HTTPRequest
@@ -107,7 +107,7 @@ def test_component_validation_reference_must_resolve(deployment_file: Path) -> N
 def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
     configuration = inspect_configuration(deployment_file).configuration
     assert configuration.schema_version == "2"
-    assert configuration.versions.prompt_revision == "live-v10"
+    assert configuration.versions.prompt_revision == "live-v11"
     assert configuration.model.tokenizer == "utf8-byte-ceiling-v1"
     assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
     assert configuration.model.structured_output == "function_calling"
@@ -182,6 +182,7 @@ def test_shared_origin_selects_lab_by_target_path() -> None:
         "sql-lab1-admin",
         "sql-lab2-level1",
         "sql-lab3-level3",
+        "ssrf-lab5",
     ]
     compose_paths = [
         identity.path
@@ -247,6 +248,8 @@ def test_lab2_selection_cannot_authorize_level3() -> None:
                 headers={},
             ),
             state.config.target_origin,
+            vulnerability_class=VulnerabilityClass.SQLI,
+            ssrf_policy=state.config.ssrf,
         )
 
 
@@ -260,6 +263,36 @@ def test_every_reviewed_lab_has_browser_reconnaissance() -> None:
             assert any(
                 template.enabled and template.browser_sequence for template in lab.action_templates
             ), lab.lab_id
+
+
+def test_every_reviewed_lab_allows_both_exploit_hypotheses() -> None:
+    for config_name in (
+        "deployment.live.example.toml",
+        "deployment.negative.example.toml",
+    ):
+        inspection = inspect_configuration(ROOT / "config" / config_name)
+        for lab in inspection.labs:
+            assert {"sqli", "ssrf"} <= {item.value for item in lab.supported_vulnerability_classes}
+            assert lab.ssrf.available
+            assert lab.ssrf.allowed_destinations
+            assert any(
+                {"sqli", "ssrf"} <= {item.value for item in template.allowed_vulnerability_classes}
+                and template.ssrf_destination_fields
+                for template in lab.action_templates
+                if template.enabled
+            )
+
+
+def test_lab5_compose_uses_internal_network_and_enforcement_health_gate() -> None:
+    compose = (ROOT / "labs/v1/ssrf/docker-compose.yml").read_text()
+    assert "internal: true" in compose
+    assert "172.30.5.0/24" in compose
+    assert "172.30.5.10" in compose
+    assert "172.30.5.20" in compose
+    assert "NET_ADMIN" in compose
+    assert "forbidden.invalid" in compose
+    assert "redirect-to-forbidden" in compose
+    assert "ports:" not in compose
 
 
 def test_worker_support_is_derived_from_template_capabilities() -> None:

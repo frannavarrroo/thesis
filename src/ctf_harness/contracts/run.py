@@ -24,6 +24,7 @@ from ctf_harness.contracts.evidence import (
 from ctf_harness.contracts.findings import Finding, Hypothesis, Observation
 from ctf_harness.contracts.labs import (
     ActionTemplate,
+    SSRFPolicy,
     ValidationObservable,
     ValidationProcedure,
     normalize_origin,
@@ -52,7 +53,9 @@ class RunConfiguration(Record):
     deployment: DeploymentConfiguration
     file_identities: tuple[FileIdentity, ...]
     lab_id: Identifier
+    agent_label: Identifier
     lab_revision: Identifier
+    ssrf: SSRFPolicy
     action_templates: tuple[ActionTemplate, ...] = ()
     validation_procedures: tuple[ValidationProcedure, ...] = ()
     observables: tuple[ValidationObservable, ...] = ()
@@ -414,7 +417,9 @@ def initial_state(run_id: str, inputs: RunInputs, inspection: InspectionResult) 
         deployment=inspection.configuration,
         file_identities=inspection.files,
         lab_id=lab.lab_id,
+        agent_label=lab.agent_label,
         lab_revision=lab.revision,
+        ssrf=lab.ssrf,
         action_templates=lab.action_templates,
         validation_procedures=lab.validation_procedures,
         observables=lab.observables,

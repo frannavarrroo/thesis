@@ -360,7 +360,7 @@ def test_docker_reset_is_down_then_wait_up() -> None:
 def test_live_example_is_structurally_available(deployment_file: Path) -> None:
     inspection = inspect_configuration(deployment_file.parent / "deployment.live.example.toml")
     assert inspection.live_execution_available
-    assert len(inspection.labs) == 3
+    assert len(inspection.labs) == 4
     assert all(lab.docker is not None for lab in inspection.labs)
 
 

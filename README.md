@@ -58,9 +58,11 @@ launch a browser, contact a model, or test the target. A successful check does n
 certify the lab's network isolation or its read-only operations.
 
 The default example has no provider/model and therefore selects the mock runtime.
-`config/deployment.live.example.toml` selects the reviewed Docker SQLi labs and the
-OpenAI-compatible adapter. Set a model ID supported by your provider and export only
-the environment variable named by `credential_reference`. `live_execution_available`
+`config/deployment.live.example.toml` selects the reviewed SQLi and SSRF labs and the
+OpenAI-compatible adapter. Every reviewed lab exposes class-neutral SQLi and SSRF
+probe templates; the model receives opaque lab labels and must determine the useful
+hypothesis from target evidence. Set a model ID supported by your provider and export
+only the environment variable named by `credential_reference`. `live_execution_available`
 means the local configuration is structurally complete; Docker access and credential
 validity are checked when execution starts. The configured endpoint must support
 schema-guided function-calling output; the adapter sends a Pydantic tool schema for each
@@ -83,8 +85,9 @@ converted to the internal dictionary only after provider validation. The planner
 remains schema-guided because its template inputs are dynamic.
 
 Procedure descriptions are documentation, while enabled request rules and templates
-are executable policy. SSRF remains unavailable for every registered lab, so SSRF
-proposals are rejected rather than dispatched.
+are executable policy. SSRF proposals are authorized only through an exact destination
+allowlist and a template-declared SSRF input field. Lab5 additionally enforces the
+destination inside its isolated target network.
 
 Credentials belong in runtime secret resources. Configuration stores only an opaque
 `credential_reference`. Do not place secrets in parameters, prompts, examples, or
@@ -140,6 +143,20 @@ CTF_HARNESS_CONFIG=config/deployment.live.example.toml .venv/bin/ctf-harness run
   --max-iterations 30 \
   --flag-regex 'FAMAF\{[^}]+\}'
 ```
+
+For the reviewed Lab5 SSRF fixture:
+
+```sh
+CTF_HARNESS_CONFIG=config/deployment.live.example.toml .venv/bin/ctf-harness run \
+  --target-url http://172.30.5.10/ \
+  --max-iterations 20 \
+  --flag-regex 'FAMAF\{[^}]+\}' \
+  --debug-stream --debug-stream-format jsonl
+```
+
+The Lab5 prompt exposes both SQL injection and SSRF as candidate classes. A SQLi
+attempt receives the proxy's generic fetch error; the successful SSRF attempt fetches
+the fixed internal flag service. Expected flags remain outside model prompts.
 
 Add `--debug-stream` to see LangGraph node and model activity as a readable chat
 transcript on stderr:

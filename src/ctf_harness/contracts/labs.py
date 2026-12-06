@@ -3,7 +3,7 @@
 import hashlib
 import json
 from typing import Annotated, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from pydantic import Field, JsonValue, field_validator, model_validator
 
@@ -29,6 +29,23 @@ def normalize_origin(value: str) -> str:
     default = 80 if parts.scheme == "http" else 443
     suffix = f":{port}" if port is not None and port != default else ""
     return f"{parts.scheme}://{host}{suffix}"
+
+
+def normalize_http_destination(value: str) -> str:
+    """Return a canonical absolute HTTP(S) URL suitable for exact allowlisting."""
+    parts = urlsplit(value)
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        raise ValueError("expected an absolute HTTP(S) URL with a hostname")
+    if parts.username is not None or parts.password is not None or parts.fragment:
+        raise ValueError("credentials and fragments are forbidden")
+    if any(ord(char) <= 32 or ord(char) == 127 for char in value) or "\\" in value:
+        raise ValueError("invalid destination")
+    if "%" in parts.netloc or parts.hostname.endswith("."):
+        raise ValueError("ambiguous destination authority")
+    origin = normalize_origin(urlunsplit((parts.scheme, parts.netloc, "", "", "")))
+    path = quote(parts.path or "/", safe="/%:@!$&'()*+,;=-._~")
+    query = quote(parts.query, safe="/%?:@!$&'()*+,;=-._~")
+    return urlunsplit((*urlsplit(origin)[:2], path, query, ""))
 
 
 class ProcedureReference(Record):
@@ -123,6 +140,8 @@ class ActionTemplate(Record):
     request_rules: tuple[RequestRule, ...] = ()
     browser_sequence: tuple[BrowserStep, ...] = ()
     external_assets: tuple[ExternalAssetRule, ...] = ()
+    allowed_vulnerability_classes: tuple[VulnerabilityClass, ...] = ()
+    ssrf_destination_fields: tuple[Identifier, ...] = ()
 
     def review_digest(self) -> str:
         payload = self.model_dump(mode="json", exclude={"enabled"})
@@ -131,6 +150,8 @@ class ActionTemplate(Record):
 
     @model_validator(mode="after")
     def valid_authorization(self) -> Self:
+        if len(self.allowed_vulnerability_classes) != len(set(self.allowed_vulnerability_classes)):
+            raise ValueError("duplicate allowed vulnerability class")
         if self.enabled and (
             not self.request_rules
             or any(
@@ -142,6 +163,21 @@ class ActionTemplate(Record):
         asset_rules = [(rule.origin, rule.source) for rule in self.external_assets]
         if len(asset_rules) != len(set(asset_rules)):
             raise ValueError("duplicate external asset rule")
+        if self.ssrf_destination_fields:
+            request_fields = {
+                name
+                for rule in self.request_rules
+                for name in (
+                    *rule.query,
+                    *rule.arbitrary_query,
+                    *rule.form,
+                    *rule.arbitrary_form,
+                )
+            }
+            if not set(self.ssrf_destination_fields) <= request_fields:
+                raise ValueError("SSRF destination field is not requestable")
+            if VulnerabilityClass.SSRF not in self.allowed_vulnerability_classes:
+                raise ValueError("SSRF destination field requires an SSRF-capable template")
         return self
 
 
@@ -150,10 +186,22 @@ class SSRFPolicy(Record):
     allowed_destinations: tuple[Identifier, ...]
     enforcement_procedure_id: Identifier | None
 
+    @field_validator("allowed_destinations")
+    @classmethod
+    def normalized_destinations(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        normalized = tuple(normalize_http_destination(value) for value in values)
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("duplicate SSRF destination")
+        return normalized
+
     @model_validator(mode="after")
     def coherent_availability(self) -> Self:
-        if self.available and (not self.allowed_destinations or not self.enforcement_procedure_id):
-            raise ValueError("available SSRF requires destinations and enforcement procedure")
+        configured = bool(self.allowed_destinations and self.enforcement_procedure_id)
+        if self.available != configured:
+            raise ValueError(
+                "SSRF availability requires both destinations and enforcement, "
+                "or neither when unavailable"
+            )
         return self
 
 
@@ -166,8 +214,9 @@ class DockerLabConfiguration(Record):
 
 
 class LabManifest(Record):
-    schema_version: Literal["1"] = "1"
+    schema_version: Literal["2"] = "2"
     lab_id: Identifier
+    agent_label: Identifier
     revision: Identifier
     target_origin: Identifier
     network_id: Identifier
@@ -198,6 +247,11 @@ class LabManifest(Record):
             set(self.supported_vulnerability_classes)
         ):
             raise ValueError("duplicate supported vulnerability class")
+        if VulnerabilityClass.SSRF in self.supported_vulnerability_classes and (
+            not self.ssrf.available
+            or not any(template.ssrf_destination_fields for template in self.action_templates)
+        ):
+            raise ValueError("supported SSRF requires an available probe template")
         groups = (
             (self.action_templates, "template_id"),
             (self.observables, "observable_id"),
@@ -215,6 +269,18 @@ class LabManifest(Record):
         if len(reviews) != len(self.template_reviews):
             raise ValueError("duplicate template review")
         for template in self.action_templates:
+            if not template.allowed_vulnerability_classes:
+                raise ValueError(
+                    f"template {template.template_id} requires an allowed vulnerability class"
+                )
+            if not set(template.allowed_vulnerability_classes) <= set(
+                self.supported_vulnerability_classes
+            ):
+                raise ValueError(
+                    f"template {template.template_id} has an unsupported vulnerability class"
+                )
+            if template.ssrf_destination_fields and not self.ssrf.available:
+                raise ValueError("SSRF destination field requires available SSRF policy")
             if not template.enabled:
                 continue
             review = reviews.get((template.template_id, template.revision))

@@ -11,6 +11,8 @@ from ctf_harness.contracts.labs import (
     ExternalAssetRule,
     LabManifest,
     RequestRule,
+    SSRFPolicy,
+    normalize_http_destination,
     normalize_origin,
 )
 from ctf_harness.contracts.run import RunInputs, RunState, initial_state
@@ -355,3 +357,22 @@ def test_ssrf_availability_requires_enforcement(deployment_file: Path) -> None:
     manifest["ssrf"]["available"] = True
     with pytest.raises(ValidationError, match="enforcement"):
         LabManifest.model_validate(manifest)
+
+
+def test_ssrf_destinations_are_exact_normalized_urls() -> None:
+    assert (
+        normalize_http_destination("HTTP://Example.INVALID:80/flag?mode=full")
+        == "http://example.invalid/flag?mode=full"
+    )
+    with pytest.raises(ValidationError, match="fragments"):
+        SSRFPolicy(
+            available=True,
+            allowed_destinations=("http://example.invalid/flag#part",),
+            enforcement_procedure_id="fixture",
+        )
+    with pytest.raises(ValidationError, match="availability"):
+        SSRFPolicy(
+            available=False,
+            allowed_destinations=("http://example.invalid/flag",),
+            enforcement_procedure_id="fixture",
+        )

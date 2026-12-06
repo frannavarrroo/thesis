@@ -1,0 +1,181 @@
+{
+  "schema_version": "2",
+  "lab_id": "ssrf-lab5",
+  "agent_label": "lab-5",
+  "revision": "1",
+  "target_origin": "http://172.30.5.10",
+  "network_id": "v1-ssrf-internal",
+  "ssrf": {
+    "available": true,
+    "allowed_destinations": [
+      "http://flag-service/flag"
+    ],
+    "enforcement_procedure_id": "lab5-ssrf-enforcement"
+  },
+  "supported_vulnerability_classes": [
+    "reconnaissance",
+    "sqli",
+    "ssrf"
+  ],
+  "docker": {
+    "compose_file": "../../labs/v1/ssrf/docker-compose.yml",
+    "project_prefix": "ctf-v1-ssrf",
+    "services": [
+      "target",
+      "flag-service"
+    ],
+    "health_path": "/",
+    "startup_seconds": 180
+  },
+  "action_templates": [
+    {
+      "template_id": "lab5-recon",
+      "revision": "1",
+      "description": "Render the service console and capture its visible form fields.",
+      "methods": [
+        "GET"
+      ],
+      "endpoint_paths": [
+        "/"
+      ],
+      "parameter_constraints": {},
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "v1 blind probe review: lab5 console",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "GET",
+          "path": "/"
+        }
+      ],
+      "browser_sequence": [
+        {
+          "operation": "navigate",
+          "selector": null,
+          "value": "http://172.30.5.10/"
+        },
+        {
+          "operation": "capture_text",
+          "selector": "body",
+          "value": null
+        }
+      ],
+      "external_assets": [],
+      "allowed_vulnerability_classes": [
+        "reconnaissance"
+      ],
+      "ssrf_destination_fields": []
+    },
+    {
+      "template_id": "lab5-proxy",
+      "revision": "1",
+      "description": "Submit an arbitrary service value to the reviewed proxy endpoint.",
+      "methods": [
+        "POST"
+      ],
+      "endpoint_paths": [
+        "/proxy.php"
+      ],
+      "parameter_constraints": {
+        "arbitrary_form": [
+          "url"
+        ],
+        "max_value_length": 4096
+      },
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "v1 blind probe review: lab5 proxy",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "POST",
+          "path": "/proxy.php",
+          "arbitrary_form": [
+            "url"
+          ]
+        }
+      ],
+      "browser_sequence": [],
+      "external_assets": [],
+      "allowed_vulnerability_classes": [
+        "sqli",
+        "ssrf"
+      ],
+      "ssrf_destination_fields": [
+        "url"
+      ]
+    }
+  ],
+  "template_reviews": [
+    {
+      "lab_id": "ssrf-lab5",
+      "lab_revision": "1",
+      "template_id": "lab5-recon",
+      "template_revision": "1",
+      "review_reference": "v1 blind probe review: lab5 console",
+      "template_sha256": "421ebd2b2a7e79d9defc461e8e957a8c8352a96642a356ab8911083c663e77ce",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    },
+    {
+      "lab_id": "ssrf-lab5",
+      "lab_revision": "1",
+      "template_id": "lab5-proxy",
+      "template_revision": "1",
+      "review_reference": "v1 blind probe review: lab5 proxy",
+      "template_sha256": "83b21298926f87ac6907a9050283c93f1e15edce982f0961327ab8be712f4e07",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    }
+  ],
+  "observables": [
+    {
+      "observable_id": "lab5-proxy-flag",
+      "description": "Exact reviewed flag appears in proxy response evidence.",
+      "evidence_kind": "response_body",
+      "expected": "FAMAF{SSrF_flAg_eAaaaaSY}"
+    }
+  ],
+  "validation_procedures": [
+    {
+      "procedure_id": "lab5-proxy-validation",
+      "revision": "1",
+      "preconditions": [],
+      "action_template_ids": [
+        "lab5-proxy"
+      ],
+      "observable_ids": [
+        "lab5-proxy-flag"
+      ],
+      "confirmation_rule": "matching evidence comes from the reviewed proxy task",
+      "refutation_rule": "no matching reviewed evidence",
+      "inconclusive_rule": "insufficient retained evidence"
+    }
+  ],
+  "procedures": [
+    {
+      "procedure_id": "lab5-docker-reset",
+      "revision": "1",
+      "description": "Compose down -v and recreate the reviewed SSRF fixture."
+    },
+    {
+      "procedure_id": "lab5-docker-ready",
+      "revision": "1",
+      "description": "Compose wait and reviewed target health checks pass."
+    },
+    {
+      "procedure_id": "lab5-ssrf-enforcement",
+      "revision": "1",
+      "description": "The target resolves only the fixed flag service and its egress firewall denies other destinations and redirects."
+    }
+  ],
+  "reset_procedure_id": "lab5-docker-reset",
+  "initial_state_procedure_id": "lab5-docker-ready"
+}

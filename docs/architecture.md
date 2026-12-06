@@ -3,9 +3,9 @@
 The package implements data contracts, configuration inspection, input preflight,
 and a sequential agent graph with offline or OpenAI-compatible models and scoped
 HTTP/browser tools. The CLI selects an unavailable-runtime mock when model settings
-are incomplete and a Docker-managed live executor when they are complete. The first
-live profile supports reviewed SQLi fixtures; SSRF and known-component exploitation
-remain unsupported.
+are incomplete and a Docker-managed live executor when they are complete. The live
+profile supports reviewed SQLi and SSRF probing; known-component exploitation remains
+unsupported.
 
 ## Current modules
 
@@ -24,7 +24,7 @@ remain unsupported.
 | `supervisor` | Monotonic operation/run deadlines, shared request gate, immediate abort and bounded cancellation/cleanup. |
 | `providers` | LangChain-backed OpenAI-compatible model adapter with opaque environment credentials. |
 | `docker_lab` / `live_runtime` | Reviewed Compose lifecycle and config-driven live model/tool wiring. |
-| `sqli_assessment` | Deterministic reviewed-observable confirmation for SQLi findings. |
+| `reviewed_assessment` | Deterministic reviewed-observable confirmation for SQLi and SSRF findings. |
 | `streaming` | Versioned, non-authoritative JSONL debug events and CLI sink types. |
 | `runtime` | Injectable async `RunExecutor`, terminal `RunOutcome`, report persistence, and explicit mock fallback. |
 
@@ -41,10 +41,10 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 | Model provider | Separate planner and worker `OpenAICompatibleModel` instances use stage-specific models, `ChatOpenAI.with_structured_output`, Pydantic schemas and planner reasoning effort, no retries, explicit timeouts/output limits, and runtime-only credentials. |
 | Lab lifecycle | `DockerLabManager` validates the manifest-selected Compose file, resets with `down -v`, starts with `--wait`, and cleans up in a `finally` path. |
 | Live graph | `LiveRunExecutor` binds the model to the planner/workers, one scoped tool, evidence store, and deterministic matcher. |
-| Validation | Reviewed SQLi observables confirm findings from grounded response evidence; unsupported classes are rejected. |
+| Validation | Reviewed SQLi and SSRF observables confirm class-specific findings from grounded response evidence. |
 | Reporting | Runtime versions, model usage, JSON/Markdown, and content-addressed evidence are persisted locally. |
 
-SSRF enforcement and known-component execution remain deferred. The interface placeholder `MockRunExecutor`
+Known-component execution remains deferred. The interface placeholder `MockRunExecutor`
 returns a terminal `fatal_error` with `runtime_not_implemented`, explicit mock mode,
 and zero model/target calls. It does not simulate a controller or successful solve.
 The CLI validates input/configuration contracts and calls `preflight_run` before
@@ -109,13 +109,16 @@ input uses the bounded ST-04 projection described below. Worker inputs remain
 the bounded ST-06 projection described below. Inputs are copied before passing to
 adapters.
 
-The controller checks worker/tool kind, task IDs and tool invocation IDs. Rejected
+The controller checks worker/tool kind, task IDs and tool invocation IDs. Every reviewed
+lab advertises SQLi and SSRF as candidate classes, but a proposal must use a template
+that permits the declared class. SSRF proposals additionally require a template-declared
+destination field and an exact value from the inspected allowlist. Rejected
 outputs select `invalid_output`; adapter exceptions and tool error results select
 `fatal_error`. Guards select available signals in AR-05 order, including the iteration
 budget before task exhaustion, and preserve the chosen reason. Request counts and
 flag captures come from the commit path below; trusted timeout signals are
 supported. Async deadlines and dispatch reservations are supervised. Unsupported
-vulnerability classes are rejected before dispatch, while SSRF remains unavailable.
+vulnerability classes and forbidden SSRF destinations are rejected before dispatch.
 The graph
 recursion limit is derived from the iteration budget with room for guards/report.
 
@@ -349,16 +352,18 @@ asset response bodies are not captured as evidence or searched for flags.
 
 ## Manifest semantics
 
-A lab manifest identifies a lab's revision, origin, network, permitted actions, SSRF
-policy, reset/initial-state procedures, and vulnerability validation definitions.
+A lab manifest identifies a stable internal ID, a class-neutral agent label, revision,
+origin, network, permitted actions, SSRF probe policy, reset/initial-state procedures,
+and vulnerability validation definitions.
 A validation **procedure** defines preconditions, permitted actions, and decision
 rules. An **observable** specifies the measurable evidence expected by that procedure.
 Component catalogue entries reference validation procedures in registered labs.
 
 The inspector resolves those references and detects duplicate IDs/origins. It does
-not execute prose procedures, interpret arbitrary parameter constraints, assess
-advisories, or prove that a declared SSRF restriction is enforced. An SSRF `available`
-field is a declaration awaiting runtime verification, not evidence of isolation.
+not execute prose procedures, interpret arbitrary parameter constraints, or assess
+advisories. `SSRFPolicy.available` permits reviewed SSRF probes; it does not assert
+that the target is vulnerable. Lab5's runtime health gate verifies the fixed DNS and
+target egress behavior before the target becomes healthy.
 
 File hashes identify exact local inputs; Git revisions provide change history.
 Neither mechanism alone establishes that the laboratory matches its description.
@@ -376,8 +381,11 @@ it contains control separators. A rule with no parameter declarations allows no
 parameters. Browser actions must match the approved step sequence exactly. Any
 redirect or browser subrequest must match a request rule in the same template.
 
-Enabled templates require typed `request_rules`. Use `browser_sequence` for browser
-authorization. Legacy `parameter_constraints` and `browser_steps` remain descriptive.
+Enabled templates require typed `request_rules` and an allowed vulnerability-class set.
+Class-neutral SQLi/SSRF probe templates share the reviewed input surface. The graph
+applies exact destination checks only for SSRF proposals and permits SQL payloads in
+the same field for SQLi proposals. Use `browser_sequence` for browser authorization.
+Legacy `parameter_constraints` and `browser_steps` remain descriptive.
 Only URL-encoded form bodies are accepted. The gate validates the prepared action
 and checks each effective request before reservation. Denials retain the template
 identity and earlier captures. Low-level transport fixtures exercise the separate
@@ -471,28 +479,30 @@ observations and task assessment together. The assessment explanation stays
 separate from the observation ledger.
 
 The passive observable helper checks complete retained text against the exact
-expectation and evidence kind in the inspected lab. Reviewed SQLi confirmation also
-checks that the grounded match came from a task using a template listed by the
-validation procedure and creates an append-only confirmed finding. This is limited
-to fixed observables supplied by the evaluator-side manifest; it is not a general
-vulnerability oracle.
+expectation and evidence kind in the inspected lab. Reviewed SQLi and SSRF confirmation
+also checks that the grounded match came from a task using a template listed by the
+validation procedure and creates a class-specific append-only confirmed finding. This
+is limited to fixed observables supplied by the evaluator-side manifest; it is not a
+general vulnerability oracle.
 
 ## Planner prompt projection and budgeting (ST-04/ST-05)
 
 `project_planner_prompt` builds a fresh typed view for each planner invocation.
-Trusted context contains only the registered origin/lab identity, fixed method and
-read-only policy, the complete requested target URL, enabled action templates,
-immutable limits, current counters, phase, and objective. The planner is instructed
+Trusted context contains only the registered origin, neutral lab label, fixed method
+and read-only policy, exact SSRF destinations, operational template fields, immutable
+limits, current counters, phase, and objective. Internal class-bearing lab IDs,
+descriptions, review references, observables, and expected flags are excluded. The planner is instructed
 to use the requested target path for initial reconnaissance, then select any enabled
 template justified by prior evidence. It receives the user-supplied flag regex as a
 controller-owned success condition; expected flags remain evaluator-only. A
 successful reconnaissance task is explicitly not run completion.
 The static planner instructions use Markdown sections for reasoning, tactical
-selection, reconnaissance, SQL injection, filter evidence, actionability and retries,
-output shape, and hard rules. Guidance is limited to the current one-task
-reviewed-template architecture; it does not assume arbitrary script execution,
-unsupported vulnerability classes, FIG facts, multi-intent output, or a local SQL
-syntax-validation tool.
+selection, reconnaissance, SQL injection, SSRF, filter evidence, actionability and
+retries, output shape, and hard rules. The target's vulnerability class is explicitly
+undisclosed, so the planner must differentiate the hypotheses through evidence.
+Guidance is limited to the current one-task reviewed-template architecture; it does
+not assume arbitrary script execution, component exploitation, FIG facts, multi-intent
+output, or a local SQL syntax-validation tool.
 Untrusted data contains any active task/result, the latest
 worker result, a catalogue of prior action fingerprints and outcomes, evidence-linked
 observations/hypotheses/findings, and planner conversation.
