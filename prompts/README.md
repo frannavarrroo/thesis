@@ -1,7 +1,7 @@
 # Prompt assets
 
 Planner and worker prompts are implemented as code in `ctf_harness.prompts` with the
-shared bundle revision `live-v9`. Trusted system instructions are static;
+shared bundle revision `live-v10`. Trusted system instructions are static;
 controller facts are separated from target/model-derived `untrusted_data` in the user
 message.
 
@@ -52,3 +52,11 @@ appears in current-task evidence.
 The structured worker result includes `evidence_basis`. Positive assessments require
 `result_data`, `state_change`, `error`, or `metadata`. Input echo classified as
 `reflection_only`, and no-change responses, cannot support a positive assessment.
+
+Worker prepare and interpret prompts describe strict-compatible wire shapes. Every
+field must be present; nullable fields use explicit null, HTTP headers use
+name/value objects, and browser steps always include selector and value. The provider
+converts these wire records into the nested domain contracts after strict validation.
+For BrowserWorker, the prepared browser steps must match the selected template's
+reviewed `browser_sequence` exactly. HTTP-only exploitation templates cannot be assigned
+to BrowserWorker.

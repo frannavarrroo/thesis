@@ -9,7 +9,52 @@
     "allowed_destinations": [],
     "enforcement_procedure_id": null
   },
-  "action_templates": [],
+  "action_templates": [
+    {
+      "template_id": "synthetic",
+      "revision": "1",
+      "description": "Synthetic offline HTTP and browser fixture.",
+      "methods": [
+        "GET"
+      ],
+      "endpoint_paths": [
+        "/"
+      ],
+      "parameter_constraints": {},
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "synthetic browser review",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "GET",
+          "path": "/"
+        }
+      ],
+      "browser_sequence": [
+        {
+          "operation": "capture_text",
+          "selector": null,
+          "value": null
+        }
+      ]
+    }
+  ],
+  "template_reviews": [
+    {
+      "lab_id": "synthetic-example",
+      "lab_revision": "1",
+      "template_id": "synthetic",
+      "template_revision": "1",
+      "review_reference": "synthetic browser review",
+      "template_sha256": "5ed2e5f028157f1217f289ba48620fdf7e17a93bdda2e3df56f8dd0f648ab80c",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    }
+  ],
   "observables": [],
   "validation_procedures": [],
   "procedures": [

@@ -3,6 +3,7 @@
 import re
 from urllib.parse import parse_qsl, quote, urlsplit
 
+from ctf_harness.contracts.enums import Worker
 from ctf_harness.contracts.labs import ActionTemplate
 from ctf_harness.contracts.tasks import BrowserAction, ToolSpecification
 from ctf_harness.scope import PolicyViolation, scoped_url
@@ -71,6 +72,12 @@ def authorize_request(
         for rule in template.request_rules
     ):
         raise PolicyViolation("template_request_denied")
+
+
+def template_supports_worker(template: ActionTemplate, worker: Worker) -> bool:
+    if worker == Worker.HTTP:
+        return bool(template.request_rules)
+    return bool(template.browser_sequence)
 
 
 def authorize_action(template: ActionTemplate, spec: ToolSpecification, origin: str) -> None:

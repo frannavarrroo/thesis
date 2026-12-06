@@ -112,6 +112,42 @@
           "path": "/hms/admin/dashboard.php"
         }
       ]
+    },
+    {
+      "template_id": "lab1-admin-recon",
+      "revision": "1",
+      "description": "Render the reviewed HMS admin login page and capture its visible form text.",
+      "methods": [
+        "GET"
+      ],
+      "endpoint_paths": [
+        "/hms/admin/"
+      ],
+      "parameter_constraints": {},
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "v2 browser reconnaissance review: lab1 admin",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "GET",
+          "path": "/hms/admin/"
+        }
+      ],
+      "browser_sequence": [
+        {
+          "operation": "navigate",
+          "selector": null,
+          "value": "http://172.30.1.10/hms/admin/"
+        },
+        {
+          "operation": "capture_text",
+          "selector": "body",
+          "value": null
+        }
+      ]
     }
   ],
   "template_reviews": [
@@ -146,6 +182,17 @@
       "template_revision": "1",
       "review_reference": "v1 SQLi review: lab1 dashboard",
       "template_sha256": "00605d6114dca21babaf5afe8e98d24d2e4d8333af69c3b51148823dfdcc075f",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    },
+    {
+      "lab_id": "sql-lab1-admin",
+      "lab_revision": "1",
+      "template_id": "lab1-admin-recon",
+      "template_revision": "1",
+      "review_reference": "v2 browser reconnaissance review: lab1 admin",
+      "template_sha256": "62d741d34e34c3d6b71fbbf3720f754a7d3bb520fbc0e0f34bc33d44891897ac",
       "incidental_effects": [
         "request_counters"
       ]

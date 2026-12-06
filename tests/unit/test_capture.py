@@ -164,7 +164,7 @@ def setup_graph(
                     "task": {
                         "worker": worker.value,
                         "vulnerability_class": "reconnaissance",
-                        "template_id": "test",
+                        "template_id": "synthetic",
                         "template_revision": "1",
                         "inputs": {},
                         "evidence_dependencies": [],

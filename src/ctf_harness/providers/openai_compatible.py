@@ -20,16 +20,16 @@ from pydantic import BaseModel
 from ctf_harness.config import Limits, ModelConfiguration
 from ctf_harness.contracts.tasks import (
     PlannerDecisionOutput,
-    WorkerPreparation,
-    WorkerResult,
+    WorkerPreparationOutput,
+    WorkerResultOutput,
 )
 from ctf_harness.ports import ModelProviderError, ModelRequest, ModelResponse
 from ctf_harness.secrets import resolve_credential
 
-_OUTPUT_SCHEMAS: dict[str, type[BaseModel]] = {
-    "PlannerDecision": PlannerDecisionOutput,
-    "WorkerPreparation": WorkerPreparation,
-    "WorkerResult": WorkerResult,
+_OUTPUT_SCHEMAS: dict[str, tuple[type[BaseModel], bool]] = {
+    "PlannerDecision": (PlannerDecisionOutput, False),
+    "WorkerPreparation": (WorkerPreparationOutput, True),
+    "WorkerResult": (WorkerResultOutput, True),
 }
 
 
@@ -115,12 +115,13 @@ class OpenAICompatibleModel:
         raise ValueError("unsupported_model_response_content")
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
-        schema = _OUTPUT_SCHEMAS.get(request.output_schema_id)
-        if schema is None:
+        output_schema = _OUTPUT_SCHEMAS.get(request.output_schema_id)
+        if output_schema is None:
             raise ModelProviderError("model_output_schema_unknown")
+        schema, strict = output_schema
         structured_kwargs: dict[str, Any] = {
             "method": "function_calling",
-            "strict": False,
+            "strict": strict,
             "include_raw": True,
             "max_tokens": request.max_output_tokens,
         }
@@ -154,11 +155,20 @@ class OpenAICompatibleModel:
         parsed = result.get("parsed")
         usage = dict(getattr(raw, "usage_metadata", {}) or {})
         if result.get("parsing_error") is None and isinstance(parsed, BaseModel):
-            content = (
-                parsed.decision.model_dump_json()
-                if isinstance(parsed, PlannerDecisionOutput)
-                else parsed.model_dump_json()
-            )
+            try:
+                if isinstance(parsed, PlannerDecisionOutput):
+                    content = parsed.decision.model_dump_json()
+                elif isinstance(parsed, WorkerPreparationOutput):
+                    content = parsed.to_preparation().model_dump_json()
+                elif isinstance(parsed, WorkerResultOutput):
+                    content = parsed.to_result().model_dump_json()
+                else:
+                    raise ValueError("unsupported structured output")
+            except ValueError:
+                try:
+                    content = self._raw_content(raw)
+                except ValueError:
+                    raise ModelProviderError("model_structured_output_failed") from None
         else:
             try:
                 content = self._raw_content(raw)

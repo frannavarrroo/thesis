@@ -214,7 +214,7 @@ def models(tasks: int = 1, *, browser: bool = False) -> tuple[ScriptedModel, Scr
                     "task": {
                         "worker": "BrowserWorker" if browser else "HTTPWorker",
                         "vulnerability_class": "reconnaissance",
-                        "template_id": "test",
+                        "template_id": "synthetic",
                         "template_revision": "1",
                         "inputs": {"step": index},
                         "evidence_dependencies": [],

@@ -13,7 +13,9 @@ from ctf_harness.contracts.tasks import (
     PlanTask,
     TaskExhausted,
     WorkerPreparation,
+    WorkerPreparationOutput,
     WorkerResult,
+    WorkerResultOutput,
 )
 
 planner_adapter = TypeAdapter(cast(type[PlanTask | TaskExhausted], PlannerDecision))
@@ -165,6 +167,61 @@ def test_invalid_worker_and_multiple_tool_calls_rejected() -> None:
         }
     )
     assert positive.assessment.value == "positive"
+
+
+def test_strict_worker_preparation_wire_shape_converts_to_nested_domain() -> None:
+    output = WorkerPreparationOutput.model_validate(
+        {
+            "task_id": "task-1",
+            "tool": {
+                "kind": "http",
+                "method": "POST",
+                "url": "http://example.invalid/login",
+                "headers": [{"name": "Content-Type", "value": "application/json"}],
+                "body": "{}",
+                "steps": [],
+            },
+        }
+    )
+    prepared = output.to_preparation()
+    assert prepared.tool.kind == "http"
+    assert prepared.tool.headers == {"Content-Type": "application/json"}
+    with pytest.raises(ValidationError):
+        WorkerPreparationOutput.model_validate(
+            {
+                "body": None,
+                "headers": {},
+                "task_id": "task-1",
+                "tool": {
+                    "kind": "http",
+                    "method": "GET",
+                    "url": "http://example.invalid",
+                },
+            }
+        )
+
+
+def test_strict_worker_result_wire_shape_converts_to_domain() -> None:
+    output = WorkerResultOutput.model_validate(
+        {
+            "task_id": "task-1",
+            "assessment": "negative",
+            "evidence_basis": "reflection_only",
+            "evidence_ids": ["evidence-1"],
+            "observation_spans": [
+                {
+                    "evidence_id": "evidence-1",
+                    "start": 0,
+                    "end": 4,
+                    "offset_unit": "character",
+                }
+            ],
+            "explanation": "payload_reflected",
+        }
+    )
+    result = output.to_result()
+    assert result.evidence_basis.value == "reflection_only"
+    assert result.observation_spans[0].end == 4
 
 
 def test_valid_task_proposal_and_tool_round_trip() -> None:

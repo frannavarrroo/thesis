@@ -11,11 +11,12 @@ from ctf_harness.config import (
     configuration_path,
     inspect_configuration,
 )
+from ctf_harness.contracts.enums import Worker
 from ctf_harness.contracts.labs import ActionTemplate
 from ctf_harness.contracts.run import RunInputs, initial_state
 from ctf_harness.contracts.tasks import HTTPRequest
 from ctf_harness.scope import PolicyViolation
-from ctf_harness.template_policy import authorize_action
+from ctf_harness.template_policy import authorize_action, template_supports_worker
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -26,7 +27,9 @@ def test_inspection_hashes_exact_inputs_without_creating_outputs(deployment_file
     assert len(inspection.files) == 3
     for identity in inspection.files:
         assert identity.sha256 == hashlib.sha256(Path(identity.path).read_bytes()).hexdigest()
-    assert inspection.labs[0].action_templates == ()
+    assert [template.template_id for template in inspection.labs[0].action_templates] == [
+        "synthetic"
+    ]
     assert not inspection.labs[0].ssrf.available
     assert any("NOT verified" in notice for notice in inspection.notices)
     assert any("unconfigured" in notice for notice in inspection.notices)
@@ -104,7 +107,7 @@ def test_component_validation_reference_must_resolve(deployment_file: Path) -> N
 def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
     configuration = inspect_configuration(deployment_file).configuration
     assert configuration.schema_version == "2"
-    assert configuration.versions.prompt_revision == "live-v9"
+    assert configuration.versions.prompt_revision == "live-v10"
     assert configuration.model.tokenizer == "utf8-byte-ceiling-v1"
     assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
     assert configuration.model.structured_output == "function_calling"
@@ -188,17 +191,25 @@ def test_shared_origin_selects_lab_by_target_path() -> None:
     assert len(compose_paths) == 1
 
     expected = {
-        "http://172.30.2.10/level1.php": ("sql-lab2-level1", "lab2-level1"),
-        "http://172.30.2.10/level3.php": ("sql-lab3-level3", "lab3-level3"),
+        "http://172.30.2.10/level1.php": (
+            "sql-lab2-level1",
+            ("lab2-level1", "lab2-level1-recon"),
+        ),
+        "http://172.30.2.10/level3.php": (
+            "sql-lab3-level3",
+            ("lab3-level3", "lab3-level3-recon"),
+        ),
     }
-    for run_id, (target_url, (lab_id, template_id)) in enumerate(expected.items(), start=1):
+    for run_id, (target_url, (lab_id, template_ids)) in enumerate(expected.items(), start=1):
         state = initial_state(
             f"shared-origin-{run_id}",
             RunInputs(target_url=target_url, max_iterations=5, flag_regex="FLAG"),
             inspection,
         )
         assert state.config.lab_id == lab_id
-        assert [template.template_id for template in state.config.action_templates] == [template_id]
+        assert tuple(template.template_id for template in state.config.action_templates) == (
+            template_ids
+        )
 
 
 def test_unmatched_shared_origin_path_is_rejected() -> None:
@@ -237,6 +248,36 @@ def test_lab2_selection_cannot_authorize_level3() -> None:
             ),
             state.config.target_origin,
         )
+
+
+def test_every_reviewed_lab_has_browser_reconnaissance() -> None:
+    for config_name in (
+        "deployment.live.example.toml",
+        "deployment.negative.example.toml",
+    ):
+        inspection = inspect_configuration(ROOT / "config" / config_name)
+        for lab in inspection.labs:
+            assert any(
+                template.enabled and template.browser_sequence for template in lab.action_templates
+            ), lab.lab_id
+
+
+def test_worker_support_is_derived_from_template_capabilities() -> None:
+    inspection = inspect_configuration(ROOT / "config/deployment.live.example.toml")
+    state = initial_state(
+        "worker-compatibility",
+        RunInputs(
+            target_url="http://172.30.2.10/level1.php",
+            max_iterations=5,
+            flag_regex="FLAG",
+        ),
+        inspection,
+    )
+    templates = {template.template_id: template for template in state.config.action_templates}
+    assert template_supports_worker(templates["lab2-level1"], Worker.HTTP)
+    assert not template_supports_worker(templates["lab2-level1"], Worker.BROWSER)
+    assert template_supports_worker(templates["lab2-level1-recon"], Worker.HTTP)
+    assert template_supports_worker(templates["lab2-level1-recon"], Worker.BROWSER)
 
 
 def test_shared_origin_paths_must_be_disjoint(deployment_file: Path) -> None:

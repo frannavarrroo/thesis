@@ -15,8 +15,8 @@ from ctf_harness.contracts.labs import DockerLabConfiguration
 from ctf_harness.contracts.model import ReasoningEffort
 from ctf_harness.contracts.tasks import (
     PlannerDecisionOutput,
-    WorkerPreparation,
-    WorkerResult,
+    WorkerPreparationOutput,
+    WorkerResultOutput,
 )
 from ctf_harness.docker_lab import DockerLabManager
 from ctf_harness.live_runtime import role_model_configurations
@@ -174,14 +174,14 @@ def test_openai_compatible_adapter_translates_and_records_usage(
         (
             "WorkerPreparation",
             '{"task_id":"task-1","tool":{"kind":"http","method":"GET",'
-            '"url":"http://example.invalid","headers":{}}}',
-            WorkerPreparation,
+            '"url":"http://example.invalid","headers":[],"body":null,"steps":[]}}',
+            WorkerPreparationOutput,
         ),
         (
             "WorkerResult",
-            '{"task_id":"task-1","assessment":"negative","evidence_basis":"no_change",'
-            '"evidence_ids":[],"explanation":"none","observation_spans":[]}',
-            WorkerResult,
+            '{"observation_spans":[],"task_id":"task-1","assessment":"negative",'
+            '"evidence_basis":"no_change","evidence_ids":[],"explanation":"none"}',
+            WorkerResultOutput,
         ),
     ],
 )
@@ -207,19 +207,24 @@ def test_structured_output_uses_stage_schema(
     effort: ReasoningEffort | None = "medium" if schema_id == "PlannerDecision" else None
     response = asyncio.run(adapter.invoke(model_request(schema_id, reasoning_effort=effort)))
     parsed = expected_schema.model_validate_json(content)
-    expected = (
-        parsed.decision.model_dump(mode="json")
-        if isinstance(parsed, PlannerDecisionOutput)
-        else parsed.model_dump(mode="json")
-    )
+    if isinstance(parsed, PlannerDecisionOutput):
+        expected = parsed.decision.model_dump(mode="json")
+    elif isinstance(parsed, WorkerPreparationOutput):
+        expected = parsed.to_preparation().model_dump(mode="json")
+    elif isinstance(parsed, WorkerResultOutput):
+        expected = parsed.to_result().model_dump(mode="json")
+    else:
+        raise AssertionError("unexpected structured output type")
     assert json.loads(response.content) == expected
     selected = responses_chat if effort is not None else chat
     assert selected.structured_calls[0][0] is expected_schema
     if effort is None:
         assert "reasoning_effort" not in selected.structured_calls[0][1]
+        assert selected.structured_calls[0][1]["strict"] is True
         assert responses_chat.structured_calls == []
     else:
         assert selected.structured_calls[0][1]["reasoning_effort"] == effort
+        assert selected.structured_calls[0][1]["strict"] is False
         assert chat.structured_calls == []
 
 

@@ -390,6 +390,29 @@ def test_unsupported_worker_and_simultaneous_tasks(deployment_file: Path) -> Non
         assert not http.calls and not browser.calls and not tool.calls
 
 
+def test_planner_rejects_worker_incompatible_with_template() -> None:
+    inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
+    state = initial_state(
+        "incompatible-worker",
+        RunInputs(
+            target_url="http://172.30.2.10/level1.php",
+            max_iterations=5,
+            flag_regex="FLAG",
+        ),
+        inspection,
+    )
+    incompatible = proposal(Worker.BROWSER)
+    task = incompatible.task.model_copy(update={"template_id": "lab2-level1"})
+    incompatible = incompatible.model_copy(update={"task": task})
+    executor, planner, http, browser, tool = executor_for(
+        [response(incompatible.model_dump_json()), exhausted()]
+    )
+    finished = asyncio.run(executor.run(state))
+    assert_terminal(finished, TerminationReason.INVALID_OUTPUT)
+    assert len(planner.calls) == 1
+    assert not http.calls and not browser.calls and not tool.calls
+
+
 def test_uncertified_vulnerability_class_is_rejected(deployment_file: Path) -> None:
     unsupported = proposal().model_dump(mode="json")
     task_value = unsupported["task"]
@@ -521,7 +544,7 @@ def test_context_overflow_prevents_second_planner_model_call(deployment_file: Pa
         [preparation(1), interpretation(1, explanation="X" * 5000)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=9000)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=10000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 5
@@ -539,7 +562,7 @@ def test_context_overflow_prevents_worker_prepare_model_call(
         [response(oversized.model_dump_json())],
         [preparation(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=9000)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=10000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 2
@@ -571,7 +594,7 @@ def test_context_overflow_prevents_worker_interpret_model_call(
         [huge_preparation, interpretation(1)],
         tools=[result(1)],
     )
-    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=9000)))
+    outcome = asyncio.run(executor.execute(fresh(deployment_file, input_tokens=10000)))
     assert outcome.termination_reason == TerminationReason.FATAL_ERROR
     assert outcome.diagnostic_code == "context_overflow"
     assert outcome.iterations_used == 4

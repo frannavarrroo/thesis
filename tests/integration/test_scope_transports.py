@@ -980,6 +980,11 @@ def test_live_graph_template_authorization(deployment_file: Path, case: str) -> 
                 assert outcome.termination_reason.value == "task_exhausted"
                 assert outcome.requests_started == len(allowed.requests) >= 1
                 assert not outcome.policy_denials
+            elif case in {"missing", "disabled", "revision"}:
+                assert outcome.termination_reason.value == "invalid_output"
+                assert outcome.requests_started == len(allowed.requests) == 0
+                assert not outcome.policy_denials
+                assert not worker.calls
             else:
                 assert outcome.termination_reason.value == "policy_violation"
                 assert outcome.requests_started == len(allowed.requests)
@@ -989,9 +994,6 @@ def test_live_graph_template_authorization(deployment_file: Path, case: str) -> 
                 assert denial.details["template_id"] == "test"
                 assert denial.details["reason"] == {
                     "origin": "origin_not_allowed",
-                    "missing": "template_not_enabled",
-                    "disabled": "template_not_enabled",
-                    "revision": "template_not_enabled",
                     "browser_step": "template_browser_denied",
                 }.get(case, "template_request_denied")
                 assert len(worker.calls) == 1

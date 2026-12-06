@@ -12,7 +12,7 @@
     "SC-05": ["tests/unit/test_template_policy.py", "tests/integration/test_scope_transports.py"],
     "SC-06": ["tests/unit/test_sqli_assessment.py", "tests/integration/test_live_sqli.py"],
     "SC-07": ["tests/unit/test_graph.py", "tests/integration/test_scope_transports.py"],
-    "AR-01": ["tests/unit/test_graph.py"],
+    "AR-01": ["tests/unit/test_graph.py", "tests/unit/test_config.py"],
     "AR-02": ["tests/unit/test_graph.py"],
     "AR-03": ["tests/unit/test_graph.py", "tests/contracts/test_contracts.py", "tests/unit/test_live_runtime.py"],
     "AR-04": ["tests/unit/test_graph.py"],

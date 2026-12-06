@@ -80,6 +80,13 @@ on Chat Completions and omit the effort field.
 The planner uses `model_id`; both HTTP and Browser workers use `worker_model_id`, which
 falls back to `model_id` when unset. Model usage records the actual model selected for
 each invocation, and report versions record both configured IDs.
+Worker prepare and interpret use strict-compatible wire schemas with every field
+required, no defaults, and flat tool/evidence shapes. HTTP headers are represented as
+name/value pairs in the wire schema and converted to the internal dictionary after the
+provider returns Pydantic-validated output. These wire models are converted back to the
+existing `WorkerPreparation` and `WorkerResult` domain records before graph validation.
+Planner output remains schema-guided rather than strict because template inputs are
+dynamic key/value maps.
 The scripted double does not simulate a complete agent or enforce timeouts. Tools take
 one typed HTTP request or one browser-action sequence and return evidence references.
 Port methods do not themselves implement dispatch or policy.
@@ -325,6 +332,13 @@ recursion limit is separate from the explicitly defined node-start counter.
 The graph enforces its own one-task lifecycle, legal routing, iteration budget,
 deduplication, evidence grounding, and real regex matching. Schema validation alone
 does not establish those properties; their dedicated deterministic paths do.
+
+Worker compatibility is derived from the selected enabled template. HTTPWorker is
+supported by templates with request rules; BrowserWorker is supported only by templates
+with a nonempty reviewed browser sequence. The controller rejects incompatible planner
+proposals before worker preparation. Browser recon templates are distinct from HTTP
+exploitation templates, so changing exploit inputs cannot silently reuse a fixed browser
+sequence.
 
 ## Manifest semantics
 

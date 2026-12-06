@@ -77,6 +77,11 @@ model provider's default.
 Browser worker model. If `worker_model_id` is omitted, workers use `model_id`. The
 shipped live profiles use planner `gpt-5.4` and workers `gpt-4o`.
 
+Worker preparation and interpretation use fully required, flat wire schemas with
+`strict=true` function calling. HTTP headers are emitted as name/value pairs and are
+converted to the internal dictionary only after provider validation. The planner
+remains schema-guided because its template inputs are dynamic.
+
 Procedure descriptions are documentation, while enabled request rules and templates
 are executable policy. SSRF remains unavailable for every registered lab, so SSRF
 proposals are rejected rather than dispatched.
@@ -175,6 +180,12 @@ Lab 2 and Lab 3 share a Docker Compose network and origin but have separate lab
 manifests. The target path selects exactly one lab, and only that lab's enabled action
 templates are supplied to planning and tool authorization. An unmatched shared-origin
 path is rejected before model or target calls.
+
+Every reviewed lab includes a dedicated browser reconnaissance template with a fixed
+reviewed browser sequence. Exploitation templates remain HTTP-only unless a browser
+sequence is explicitly reviewed. `BrowserWorker` proposals are accepted only for
+templates with a nonempty browser sequence; request-rule-only templates require
+`HTTPWorker`.
 
 The runner requires Docker Compose v2, permission to use the Docker socket, and
 network access to the configured model endpoint. Database health checks require the

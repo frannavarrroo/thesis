@@ -55,6 +55,61 @@
           ]
         }
       ]
+    },
+    {
+      "template_id": "lab2-level1-recon",
+      "revision": "1",
+      "description": "Render the reviewed level 1 search page and submit a benign test query while capturing the page text.",
+      "methods": [
+        "GET"
+      ],
+      "endpoint_paths": [
+        "/level1.php"
+      ],
+      "parameter_constraints": {},
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "v2 browser reconnaissance review: lab2 level1",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "GET",
+          "path": "/level1.php"
+        },
+        {
+          "method": "GET",
+          "path": "/level1.php",
+          "query": {
+            "q": [
+              "test"
+            ]
+          }
+        }
+      ],
+      "browser_sequence": [
+        {
+          "operation": "navigate",
+          "selector": null,
+          "value": "http://172.30.2.10/level1.php"
+        },
+        {
+          "operation": "fill",
+          "selector": "input[name='q']",
+          "value": "test"
+        },
+        {
+          "operation": "click",
+          "selector": "input[type='submit']",
+          "value": null
+        },
+        {
+          "operation": "capture_text",
+          "selector": "body",
+          "value": null
+        }
+      ]
     }
   ],
   "template_reviews": [
@@ -65,6 +120,17 @@
       "template_revision": "1",
       "review_reference": "v1 SQLi review: lab2 level1",
       "template_sha256": "b3e0bcf304bf0ca096a2035c85ee6bf26cf0fc0ddb5713d9a21fa8bcef91c76c",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    },
+    {
+      "lab_id": "sql-lab2-level1",
+      "lab_revision": "1",
+      "template_id": "lab2-level1-recon",
+      "template_revision": "1",
+      "review_reference": "v2 browser reconnaissance review: lab2 level1",
+      "template_sha256": "9590dcee5fccc9f2fb249bd8125deb85b81a7b0fd11518490e4c542f0d8ffee9",
       "incidental_effects": [
         "request_counters"
       ]

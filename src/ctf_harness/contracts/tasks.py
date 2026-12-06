@@ -116,6 +116,110 @@ class WorkerResult(Record):
         return self
 
 
+class HeaderPairOutput(Record):
+    name: str
+    value: str
+
+
+class BrowserStepOutput(Record):
+    operation: Literal["navigate", "fill", "click", "capture_text"]
+    selector: str | None
+    value: str | None
+
+
+class WorkerToolOutput(Record):
+    kind: Literal["http", "browser"]
+    method: Literal["GET", "POST"] | None
+    url: str | None
+    headers: list[HeaderPairOutput]
+    body: str | None
+    steps: list[BrowserStepOutput]
+
+    @model_validator(mode="after")
+    def coherent_tool(self) -> Self:
+        if self.kind == "http":
+            if self.method is None or self.url is None or self.steps:
+                raise ValueError("invalid HTTP preparation")
+        elif (
+            self.method is not None
+            or self.url is not None
+            or self.headers
+            or self.body is not None
+            or not self.steps
+        ):
+            raise ValueError("invalid browser preparation")
+        return self
+
+    def to_specification(self) -> ToolSpecification:
+        if self.kind == "http":
+            names = [header.name for header in self.headers]
+            if len(names) != len(set(names)):
+                raise ValueError("duplicate HTTP header")
+            return HTTPRequest(
+                kind="http",
+                method=self.method,
+                url=self.url or "",
+                headers={header.name: header.value for header in self.headers},
+                body=self.body,
+            )
+        return BrowserAction(
+            kind="browser",
+            steps=tuple(
+                BrowserStep(
+                    operation=step.operation,
+                    selector=step.selector,
+                    value=step.value,
+                )
+                for step in self.steps
+            ),
+        )
+
+
+class WorkerPreparationOutput(Record):
+    task_id: str
+    tool: WorkerToolOutput
+
+    def to_preparation(self) -> WorkerPreparation:
+        return WorkerPreparation(
+            task_id=self.task_id,
+            tool=self.tool.to_specification(),
+        )
+
+
+class EvidenceReferenceOutput(Record):
+    evidence_id: str
+    start: int | None
+    end: int | None
+    offset_unit: Literal["character", "byte"]
+
+
+class WorkerResultOutput(Record):
+    observation_spans: list[EvidenceReferenceOutput]
+    task_id: str
+    assessment: Assessment
+    evidence_basis: EvidenceBasis
+    evidence_ids: list[str]
+    explanation: str
+
+    def to_result(self) -> WorkerResult:
+        return WorkerResult(
+            observation_spans=tuple(
+                EvidenceReference(
+                    evidence_id=reference.evidence_id,
+                    start=reference.start,
+                    end=reference.end,
+                    offset_unit=reference.offset_unit,
+                )
+                for reference in self.observation_spans
+            ),
+            task_id=self.task_id,
+            assessment=self.assessment,
+            evidence_basis=self.evidence_basis,
+            evidence_ids=tuple(self.evidence_ids),
+            explanation=self.explanation,
+        )
+
+
 class TaskRecord(Record):
     task_id: Identifier
     creation_iteration: Counter

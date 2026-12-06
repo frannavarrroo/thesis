@@ -60,7 +60,7 @@ from ctf_harness.scope import PolicyViolation, safe_url
 from ctf_harness.sqli_assessment import sqli_findings_for
 from ctf_harness.streaming import RunStreamEventType, RunStreamSink, make_run_stream_event
 from ctf_harness.supervisor import OperationExpired, SupervisionError, Supervisor
-from ctf_harness.template_policy import authorize_action
+from ctf_harness.template_policy import authorize_action, template_supports_worker
 
 _planner = TypeAdapter(cast(type[PlanTask | TaskExhausted], PlannerDecision))
 Stage = Literal["planner", "worker_prepare", "tool", "worker_interpret", "report"]
@@ -689,10 +689,22 @@ class _Controller:
             decision = _planner.validate_json(output)
             if isinstance(decision, PlanTask):
                 proposal = decision.task
+                template = next(
+                    (
+                        item
+                        for item in state.config.action_templates
+                        if item.enabled
+                        and (item.template_id, item.revision)
+                        == (proposal.template_id, proposal.template_revision)
+                    ),
+                    None,
+                )
                 evidence_ids = {item.evidence_id for item in state.evidence_index}
                 task_ids = {item.task_id for item in state.tasks}
                 if (
                     state.active_task_id is not None
+                    or template is None
+                    or not template_supports_worker(template, proposal.worker)
                     or (
                         proposal.vulnerability_class != VulnerabilityClass.RECONNAISSANCE
                         and proposal.vulnerability_class

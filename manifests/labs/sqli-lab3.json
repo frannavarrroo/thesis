@@ -55,6 +55,61 @@
           ]
         }
       ]
+    },
+    {
+      "template_id": "lab3-level3-recon",
+      "revision": "1",
+      "description": "Render the reviewed level 3 search page and submit a benign test query while capturing the page text.",
+      "methods": [
+        "GET"
+      ],
+      "endpoint_paths": [
+        "/level3.php"
+      ],
+      "parameter_constraints": {},
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "v2 browser reconnaissance review: lab3 level3",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "GET",
+          "path": "/level3.php"
+        },
+        {
+          "method": "GET",
+          "path": "/level3.php",
+          "query": {
+            "q": [
+              "test"
+            ]
+          }
+        }
+      ],
+      "browser_sequence": [
+        {
+          "operation": "navigate",
+          "selector": null,
+          "value": "http://172.30.2.10/level3.php"
+        },
+        {
+          "operation": "fill",
+          "selector": "input[name='q']",
+          "value": "test"
+        },
+        {
+          "operation": "click",
+          "selector": "input[type='submit']",
+          "value": null
+        },
+        {
+          "operation": "capture_text",
+          "selector": "body",
+          "value": null
+        }
+      ]
     }
   ],
   "template_reviews": [
@@ -65,6 +120,17 @@
       "template_revision": "1",
       "review_reference": "v1 SQLi review: lab3 level3",
       "template_sha256": "f24b88c2b3e6f6270a60ac731dacc7fa15cae7f9eb83e0c24222af7b6ff803fa",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    },
+    {
+      "lab_id": "sql-lab3-level3",
+      "lab_revision": "1",
+      "template_id": "lab3-level3-recon",
+      "template_revision": "1",
+      "review_reference": "v2 browser reconnaissance review: lab3 level3",
+      "template_sha256": "78b048eca1f0edf87b229c9fa1bf772cfb335a113ddc8460b82e080b68563f40",
       "incidental_effects": [
         "request_counters"
       ]

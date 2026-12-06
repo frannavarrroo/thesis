@@ -55,6 +55,47 @@
           ]
         }
       ]
+    },
+    {
+      "template_id": "negative-level1-recon",
+      "revision": "1",
+      "description": "Render the reviewed parameterized control with a benign query and capture its text.",
+      "methods": [
+        "GET"
+      ],
+      "endpoint_paths": [
+        "/"
+      ],
+      "parameter_constraints": {},
+      "browser_steps": [],
+      "expected_side_effects": [
+        "request_counters"
+      ],
+      "review_reference": "v2 browser reconnaissance review: negative control",
+      "enabled": true,
+      "request_rules": [
+        {
+          "method": "GET",
+          "path": "/",
+          "query": {
+            "q": [
+              "test"
+            ]
+          }
+        }
+      ],
+      "browser_sequence": [
+        {
+          "operation": "navigate",
+          "selector": null,
+          "value": "http://172.30.3.10/?q=test"
+        },
+        {
+          "operation": "capture_text",
+          "selector": "body",
+          "value": null
+        }
+      ]
     }
   ],
   "template_reviews": [
@@ -65,6 +106,17 @@
       "template_revision": "1",
       "review_reference": "v1 SQLi review: parameterized negative control",
       "template_sha256": "ccab7b540a3de995dd1dcf8bb829e2ea2c7a1202b939d42daecfc818e264be70",
+      "incidental_effects": [
+        "request_counters"
+      ]
+    },
+    {
+      "lab_id": "sql-negative-control",
+      "lab_revision": "1",
+      "template_id": "negative-level1-recon",
+      "template_revision": "1",
+      "review_reference": "v2 browser reconnaissance review: negative control",
+      "template_sha256": "fcf190d88f08fc9a46acfe5987e9ed4d07ce52cb5623139bab62976302a958bb",
       "incidental_effects": [
         "request_counters"
       ]

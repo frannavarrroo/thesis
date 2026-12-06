@@ -223,11 +223,11 @@ def test_long_history_keeps_only_last_six_planner_messages(deployment_file: Path
 
 def test_oversized_history_trims_oldest_message_first(deployment_file: Path) -> None:
     state = append_history(fresh(deployment_file), 11, padding=50)
-    bounded = with_limit(state, 8600)
+    bounded = with_limit(state, 9300)
     messages = build_planner_messages(bounded, "invocation-1")
     payload = json.loads(messages[1].content)
     history = payload["untrusted_data"]["planner_history"]
-    assert planner_prompt_tokens(messages) <= 8600
+    assert planner_prompt_tokens(messages) <= 9300
     assert [item["message_id"] for item in history["messages"]] == ["history-planner-message-10"]
     assert history["omitted"] == 10
 
@@ -387,10 +387,10 @@ def test_memory_is_ordered_newest_first_with_id_tie_break(deployment_file: Path)
 
 def test_memory_is_trimmed_before_history(deployment_file: Path) -> None:
     state = append_history(memory_state(deployment_file), 5)
-    bounded = with_limit(state, 10000)
+    bounded = with_limit(state, 10500)
     messages = build_planner_messages(bounded, "invocation-1")
     payload = json.loads(messages[1].content)
-    assert planner_prompt_tokens(messages) <= 10000
+    assert planner_prompt_tokens(messages) <= 10500
     assert len(payload["untrusted_data"]["planner_history"]["messages"]) == 6
     assert payload["untrusted_data"]["planner_history"]["omitted"] == 0
     assert 0 < len(payload["untrusted_data"]["memory"]["items"]) < 7

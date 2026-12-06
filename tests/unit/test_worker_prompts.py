@@ -358,7 +358,7 @@ def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
     assert "SSRF" not in PLANNER_SYSTEM_PROMPT
     assert "CVE" not in PLANNER_SYSTEM_PROMPT
     assert "new_intents" not in PLANNER_SYSTEM_PROMPT
-    assert '"observation_spans": []' in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert '"observation_spans":[]' in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "0 <= start < end" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "MUST refer only to" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "evidence listed in `untrusted_data.tool_result.evidence_ids`" in (
@@ -397,6 +397,13 @@ def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
     assert "must appear as ?q=" in WORKER_PREPARE_SYSTEM_PROMPT
     assert "fixed query or form field" in WORKER_PREPARE_SYSTEM_PROMPT
     assert "application/x-www-form-urlencoded" in WORKER_PREPARE_SYSTEM_PROMPT
+    assert '"method":"GET|POST|null"' in WORKER_PREPARE_SYSTEM_PROMPT
+    assert '"headers":[{"name":"header_name","value":"header_value"}]' in (
+        WORKER_PREPARE_SYSTEM_PROMPT
+    )
+    assert "Every browser step must include" in WORKER_PREPARE_SYSTEM_PROMPT
+    assert '"offset_unit": "character|byte"' in WORKER_INTERPRET_SYSTEM_PROMPT
+    assert "Every field is required" in WORKER_INTERPRET_SYSTEM_PROMPT
 
 
 def test_interpret_prompt_contains_bounded_current_evidence(deployment_file: Path) -> None:
@@ -505,14 +512,14 @@ def test_oversized_interpret_evidence_is_trimmed_and_marked(deployment_file: Pat
             evidence_index=(metadata,),
             execution_events=(event("event-result", "invocation-result", "tool", "task-1"),),
         ),
-        9100,
+        9500,
     )
     store = InMemoryEvidenceStore()
     store.append(EvidenceWrite(metadata=metadata, content=content))
     messages = build_worker_messages(state, "worker_interpret", "invocation-1", store)
     payload = json.loads(messages[1].content)
     evidence = payload["untrusted_data"]["tool_evidence"]
-    assert prompt_tokens(messages) <= 9100
+    assert prompt_tokens(messages) <= 9500
     assert evidence["omitted"] == 0
     assert len(evidence["items"]) == 1
     assert evidence["items"][0]["truncated"] is True
@@ -586,11 +593,11 @@ def test_worker_projection_is_deterministic_and_within_limit(deployment_file: Pa
 
 
 def test_worker_observations_are_trimmed_and_marked(deployment_file: Path) -> None:
-    state = with_limit(dependency_state(deployment_file, padding=500), 3000)
+    state = with_limit(dependency_state(deployment_file, padding=500), 4100)
     messages = build_worker_messages(state, "worker_prepare", "invocation-1")
     payload = json.loads(messages[1].content)
     observations = payload["untrusted_data"]["relevant_observations"]
-    assert prompt_tokens(messages) <= 3000
+    assert prompt_tokens(messages) <= 4100
     assert observations["omitted"] > 0
     assert len(observations["items"]) < 2
     if observations["items"]:
