@@ -70,14 +70,13 @@ planner or worker stage and still validates the parsed value locally.
 
 `planner_reasoning_effort` controls planner reasoning independently of workers. It
 accepts `none`, `low`, `medium`, `high`, or `xhigh` and defaults to `medium`.
-Planner calls use the OpenAI Responses API because `gpt-5.4` does not support
-function tools with nonzero reasoning effort on Chat Completions. Worker prepare and
-interpret requests use Chat Completions, omit the effort parameter, and retain the
-model provider's default.
+Nonzero planner effort uses the OpenAI Responses API; `none` uses Chat Completions
+and omits the effort parameter. Worker prepare and interpret requests are controlled
+separately by `worker_reasoning_effort`.
 
 `model_id` selects the planner model and `worker_model_id` selects the shared HTTP and
 Browser worker model. If `worker_model_id` is omitted, workers use `model_id`. The
-shipped live profiles use planner `gpt-5.4` and workers `gpt-4o`.
+shipped live profiles use `gpt-4o` for both roles with reasoning effort `none`.
 
 Worker preparation and interpretation use fully required, flat wire schemas with
 `strict=true` function calling. HTTP headers are emitted as name/value pairs and are
@@ -158,8 +157,15 @@ The Lab5 prompt exposes both SQL injection and SSRF as candidate classes. A SQLi
 attempt receives the proxy's generic fetch error; the successful SSRF attempt fetches
 the fixed internal flag service. Expected flags remain outside model prompts.
 
-Add `--debug-stream` to see LangGraph node and model activity as a readable chat
-transcript on stderr:
+The `run` command streams planner reasoning and a compact
+phase/objective/task summary to stdout as the harness UI. The final outcome JSON is
+written to stderr. On an interactive terminal, stdout also shows a looping
+`Working`, `Working.`, `Working..`, `Working...` status while waiting for the next
+planner response. The final line is `Exit reason: <reason>`, including a diagnostic
+code when one exists. Animation is disabled when stdout is redirected.
+
+Add `--debug-stream` to also see LangGraph node and model activity as a readable
+chat transcript on stderr:
 
 ```sh
 CTF_HARNESS_CONFIG=config/deployment.live.example.toml .venv/bin/ctf-harness run \
@@ -169,19 +175,19 @@ CTF_HARNESS_CONFIG=config/deployment.live.example.toml .venv/bin/ctf-harness run
   --debug-stream 2>debug-events.log
 ```
 
-The stream includes node start/end summaries, routing decisions, complete model
+The debug stream includes node start/end summaries, routing decisions, complete model
 request messages, complete model responses, tool specifications/results, and
 sanitized node/model errors. Roles are labeled `SYSTEM`, `USER`, and `ASSISTANT`;
 routine guards are condensed and tools are shown as request/result blocks. Model
 output is emitted per completed response, not token-by-token.
 
 Use `--debug-stream-format jsonl` with `--debug-stream` for the original one-event-
-per-line machine-readable representation. The final outcome JSON remains on stdout,
-so existing scripts can continue to parse it while debug output is written to
-stderr. Chat colors are enabled only for a TTY and honor `NO_COLOR`. Debug output is
-non-authoritative: a closed or failing stream does not change the run outcome or
-report. It may contain bounded target-derived text already present in model
-prompts, so treat stream files as sensitive local diagnostics.
+per-line machine-readable representation. With JSONL debug output enabled, stderr
+contains event lines followed by the final compact outcome line. Chat colors are
+enabled only for a TTY and honor `NO_COLOR`. Stream output is non-authoritative: a
+closed or failing stream does not change the run outcome or report. It may contain
+bounded target-derived text already present in model prompts, so treat stream files
+as sensitive local diagnostics.
 
 The reviewed origins are fixed bridge addresses so preflight can bind the target
 before Docker starts:
@@ -209,7 +215,9 @@ Stylesheet, image, and font requests are allowed only when both the external ori
 and resource type are reviewed by the selected template. Navigation, scripts, forms,
 XHR, fetch, and HTTPWorker actions cannot use this exception. External asset requests
 consume the network budget, but their response bodies are excluded from evidence and
-flag matching.
+flag matching. A reviewed font response remains a passive font asset even if its
+headers contain `Content-Disposition: attachment`; actual browser downloads remain
+disabled.
 
 The runner requires Docker Compose v2, permission to use the Docker socket, and
 network access to the configured model endpoint. Database health checks require the

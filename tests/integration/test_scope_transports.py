@@ -942,6 +942,69 @@ def test_browser_prohibited_features(feature: str, deployment_file: Path) -> Non
     asyncio.run(exercise())
 
 
+def test_browser_allows_reviewed_font_with_attachment_header(
+    deployment_file: Path,
+) -> None:
+    async def exercise() -> None:
+        async with server() as allowed:
+            allowed.routes["/"] = (
+                200,
+                {"content-type": "text/html"},
+                (
+                    b"<style>@font-face{font-family:reviewed;"
+                    b'src:url("/font.woff2") format("woff2")}'
+                    b"body{font-family:reviewed}</style><body>font</body>"
+                ),
+            )
+            allowed.routes["/font.woff2"] = (
+                200,
+                {
+                    "content-type": "font/woff2",
+                    "content-disposition": 'attachment; filename="font.woff2"',
+                },
+                b"font bytes",
+            )
+            template = ActionTemplate.model_validate(
+                {
+                    "template_id": "font-fixture",
+                    "revision": "1",
+                    "description": "reviewed font fixture",
+                    "methods": ["GET"],
+                    "endpoint_paths": ["/", "/font.woff2"],
+                    "parameter_constraints": {},
+                    "browser_steps": [],
+                    "expected_side_effects": ["request_counters"],
+                    "review_reference": "font fixture",
+                    "enabled": True,
+                    "request_rules": [
+                        {"method": "GET", "path": "/"},
+                        {"method": "GET", "path": "/font.woff2"},
+                    ],
+                    "browser_sequence": [
+                        {"operation": "navigate", "value": allowed.origin},
+                        {"operation": "capture_text"},
+                    ],
+                    "allowed_vulnerability_classes": ["reconnaissance"],
+                }
+            )
+            sink = await perform(
+                deployment_file,
+                allowed.origin,
+                BrowserAction(
+                    kind="browser",
+                    steps=(
+                        BrowserStep(operation="navigate", value=allowed.origin),
+                        BrowserStep(operation="capture_text"),
+                    ),
+                ),
+                template=template,
+            )
+            assert not sink.denials
+            assert any(path == "/font.woff2" for _, path, _ in allowed.requests)
+
+    asyncio.run(exercise())
+
+
 def test_browser_redirect_hops_use_the_relay(deployment_file: Path) -> None:
     async def exercise() -> None:
         async with server() as allowed, server() as denied:

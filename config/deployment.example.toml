@@ -32,7 +32,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "live-v12"
+prompt_revision = "live-v14"
 tool_schema_revision = "2"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

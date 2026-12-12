@@ -1,12 +1,15 @@
 """Human-readable debug event rendering."""
 
 import io
+import json
+import time
 
 import pytest
 from pydantic import JsonValue
 
 from ctf_harness.streaming import (
     ChatStreamRenderer,
+    PlannerUIStreamRenderer,
     RunStreamEvent,
     RunStreamEventType,
     make_run_stream_event,
@@ -138,3 +141,119 @@ def test_chat_renderer_colors_tty_and_honors_no_color(
         event(1, "route", "route", {"requested": "planner", "selected": "planner"})
     )
     assert "\x1b[" not in plain.getvalue()
+
+
+def test_planner_ui_stream_renders_reasoning_and_summary() -> None:
+    output = io.StringIO()
+    renderer = PlannerUIStreamRenderer(stream=output, color=False)
+    renderer(
+        event(
+            1,
+            "model_response",
+            "planner",
+            {
+                "content": json.dumps(
+                    {
+                        "kind": "task",
+                        "reasoning": "Probe the q parameter for SQL injection.",
+                        "phase": "vulnerability_analysis",
+                        "objective": "probe_q",
+                        "task": {
+                            "worker": "HTTPWorker",
+                            "vulnerability_class": "sqli",
+                            "template_id": "lab3-level3",
+                            "template_revision": "1",
+                            "inputs": {"q": "' OR '1'='1"},
+                        },
+                    }
+                )
+            },
+            invocation_id="invocation-1",
+        )
+    )
+    rendered = output.getvalue()
+    assert "PLANNER · iteration 1 · vulnerability_analysis · probe_q" in rendered
+    assert "HTTPWorker · sqli · lab3-level3@1" in rendered
+    assert "inputs: {\"q\":\"' OR '1'='1\"}" in rendered
+    assert "reasoning: Probe the q parameter for SQL injection." in rendered
+
+
+def test_planner_ui_stream_ignores_workers_and_invalid_json() -> None:
+    output = io.StringIO()
+    renderer = PlannerUIStreamRenderer(stream=output, color=False)
+    renderer(
+        event(
+            1,
+            "model_response",
+            "worker_interpret",
+            {"content": '{"assessment":"negative"}'},
+            invocation_id="invocation-1",
+        )
+    )
+    renderer(
+        event(
+            2,
+            "model_response",
+            "planner",
+            {"content": "not json"},
+            invocation_id="invocation-2",
+        )
+    )
+    assert output.getvalue() == ""
+
+
+def test_planner_ui_stream_renders_task_exhausted() -> None:
+    output = io.StringIO()
+    renderer = PlannerUIStreamRenderer(stream=output, color=False)
+    renderer(
+        event(
+            1,
+            "model_response",
+            "planner",
+            {
+                "content": json.dumps(
+                    {
+                        "kind": "task_exhausted",
+                        "reasoning": "No productive template remains.",
+                        "reason": "no_productive_template",
+                    }
+                )
+            },
+            invocation_id="invocation-1",
+        )
+    )
+    rendered = output.getvalue()
+    assert "PLANNER · iteration 1 · task_exhausted · no_productive_template" in rendered
+    assert "reasoning: No productive template remains." in rendered
+
+
+def test_planner_ui_working_animation_and_exit_reason() -> None:
+    output = TTYBuffer()
+    renderer = PlannerUIStreamRenderer(
+        stream=output,
+        color=False,
+        animate=True,
+        interval_seconds=0.005,
+    )
+    renderer.start()
+    deadline = time.monotonic() + 1.0
+    while "Working..." not in output.getvalue() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    renderer.finish("fatal_error", "context_overflow")
+    rendered = output.getvalue()
+    assert "Working" in rendered
+    assert "Working." in rendered
+    assert "Working.." in rendered
+    assert "Working..." in rendered
+    assert "Exit reason: fatal_error (context_overflow)" in rendered
+
+
+def test_planner_ui_animation_is_disabled_for_non_tty() -> None:
+    output = io.StringIO()
+    renderer = PlannerUIStreamRenderer(stream=output, color=False, interval_seconds=0.005)
+    renderer.start()
+    time.sleep(0.02)
+    renderer.finish("task_exhausted")
+    rendered = output.getvalue()
+    assert "Working" not in rendered
+    assert "Exit reason: task_exhausted" in rendered

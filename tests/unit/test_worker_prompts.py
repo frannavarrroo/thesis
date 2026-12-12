@@ -385,6 +385,8 @@ def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
     assert "critical cybersecurity expert" in PLANNER_SYSTEM_PROMPT
     assert "last worker assessment" in PLANNER_SYSTEM_PROMPT
     assert "corresponding observation" in PLANNER_SYSTEM_PROMPT
+    assert "Do not repeat a previously attempted action" in planner_prose
+    assert "Reconnaissance is not mandatory to repeat" in planner_prose
     assert "Never propose a destructive payload" in planner_prose
     assert "evidence_dependencies" in PLANNER_SYSTEM_PROMPT
     assert "exact same" in PLANNER_SYSTEM_PROMPT
@@ -439,7 +441,13 @@ def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
     assert "proposed_blacklist" not in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "flag_retrieved" not in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "must appear as ?q=" in WORKER_PREPARE_SYSTEM_PROMPT
+    assert "Percent-encode every task input" in WORKER_PREPARE_SYSTEM_PROMPT
+    assert "replace spaces with %20" in WORKER_PREPARE_SYSTEM_PROMPT
     assert "fixed query or form field" in WORKER_PREPARE_SYSTEM_PROMPT
+    assert "reviewed value is empty" in WORKER_PREPARE_SYSTEM_PROMPT
+    assert "submit`" in WORKER_PREPARE_SYSTEM_PROMPT
+    assert "`submit=`" in WORKER_PREPARE_SYSTEM_PROMPT
+    assert "`template_request_denied`" in WORKER_PREPARE_SYSTEM_PROMPT
     assert "application/x-www-form-urlencoded" in WORKER_PREPARE_SYSTEM_PROMPT
     assert '"method":"GET|POST|null"' in WORKER_PREPARE_SYSTEM_PROMPT
     assert '"headers":[{"name":"header_name","value":"header_value"}]' in (
@@ -637,11 +645,11 @@ def test_worker_projection_is_deterministic_and_within_limit(deployment_file: Pa
 
 
 def test_worker_observations_are_trimmed_and_marked(deployment_file: Path) -> None:
-    state = with_limit(dependency_state(deployment_file, padding=500), 4100)
+    state = with_limit(dependency_state(deployment_file, padding=500), 4300)
     messages = build_worker_messages(state, "worker_prepare", "invocation-1")
     payload = json.loads(messages[1].content)
     observations = payload["untrusted_data"]["relevant_observations"]
-    assert prompt_tokens(messages) <= 4100
+    assert prompt_tokens(messages) <= 4300
     assert observations["omitted"] > 0
     assert len(observations["items"]) < 2
     if observations["items"]:

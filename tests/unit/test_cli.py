@@ -126,6 +126,41 @@ class StreamingExecutor(RecordingExecutor):
         return await super().execute(state, event_sink=event_sink)
 
 
+class ReasoningExecutor(RecordingExecutor):
+    async def execute(
+        self, state: RunState, *, event_sink: RunStreamSink | None = None
+    ) -> RunOutcome:
+        if event_sink is not None:
+            event_sink(
+                make_run_stream_event(
+                    sequence=1,
+                    event_type="model_response",
+                    run_id=state.run_id,
+                    node="planner",
+                    iteration=1,
+                    invocation_id="invocation-1",
+                    payload={
+                        "content": json.dumps(
+                            {
+                                "kind": "task",
+                                "reasoning": "Probe the q parameter for SQL injection.",
+                                "phase": "vulnerability_analysis",
+                                "objective": "probe_q",
+                                "task": {
+                                    "worker": "HTTPWorker",
+                                    "vulnerability_class": "sqli",
+                                    "template_id": "lab3-level3",
+                                    "template_revision": "1",
+                                    "inputs": {"q": "' OR '1'='1"},
+                                },
+                            }
+                        )
+                    },
+                )
+            )
+        return await super().execute(state, event_sink=event_sink)
+
+
 def run_arguments(target: str = "http://example.invalid:8080") -> list[str]:
     return [
         "run",
@@ -151,7 +186,9 @@ def test_run_registered_labs_without_input(
     for lab in inspect_configuration(deployment_file).labs:
         target = lab.target_origin + "/path?q=a%26b"
         assert main(run_arguments(target), executor=executor) == 0
-        outcome = json.loads(capsys.readouterr().out)
+        captured = capsys.readouterr()
+        assert captured.out == "Exit reason: task_exhausted\n"
+        outcome = json.loads(captured.err)
         state = executor.states[-1]
         assert state.config.inputs.target_url == target
         assert state.config.inputs.max_iterations == 10
@@ -173,7 +210,8 @@ def test_debug_stream_defaults_to_human_readable_chat(
     monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
     assert main(run_arguments() + ["--debug-stream"], executor=StreamingExecutor()) == 0
     captured = capsys.readouterr()
-    outcome = json.loads(captured.out)
+    assert captured.out == "Exit reason: task_exhausted\n"
+    outcome = json.loads(captured.err.splitlines()[-1])
     assert outcome["status"] == "finished"
     assert "=== RUN" in captured.err
     assert "SYSTEM · planner · invocation-1" in captured.err
@@ -196,8 +234,26 @@ def test_debug_stream_jsonl_format_is_machine_readable(
     )
     captured = capsys.readouterr()
     events = [json.loads(line) for line in captured.err.splitlines()]
-    assert len(events) == 1
+    assert len(events) == 2
     assert events[0]["event_type"] == "model_request"
+    assert events[-1]["termination_reason"] == "task_exhausted"
+
+
+def test_run_streams_planner_reasoning_on_stdout_and_outcome_on_stderr(
+    deployment_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("CTF_HARNESS_CONFIG", str(deployment_file))
+    assert main(run_arguments(), executor=ReasoningExecutor()) == 0
+    captured = capsys.readouterr()
+    assert "PLANNER · iteration 1 · vulnerability_analysis · probe_q" in captured.out
+    assert "HTTPWorker · sqli · lab3-level3@1" in captured.out
+    assert "reasoning: Probe the q parameter for SQL injection." in captured.out
+    assert "inputs: {\"q\":\"' OR '1'='1\"}" in captured.out
+    assert "Exit reason: task_exhausted" in captured.out
+    outcome = json.loads(captured.err)
+    assert outcome["termination_reason"] == "task_exhausted"
 
 
 def test_debug_stream_format_requires_debug_stream() -> None:
@@ -284,6 +340,7 @@ def test_executor_failure_is_sanitized(
     assert main(run_arguments(), executor=executor) == 1
     captured = capsys.readouterr()
     assert "executor_failed" in captured.err
+    assert captured.out == "Exit reason: executor_failed\n"
     assert "PRIVATE" not in captured.err + captured.out
     assert len(executor.states) == 1
 
@@ -303,8 +360,8 @@ def test_installed_mock_run_with_closed_stdin(
         check=False,
     )
     assert result.returncode == 1
-    assert result.stderr == ""
-    outcome = json.loads(result.stdout)
+    assert result.stdout == "Exit reason: fatal_error (runtime_not_implemented)\n"
+    outcome = json.loads(result.stderr)
     assert outcome["execution_mode"] == "mock"
     assert outcome["status"] == "finished"
     assert outcome["termination_reason"] == "fatal_error"

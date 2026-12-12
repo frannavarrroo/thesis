@@ -543,7 +543,8 @@ class _Controller:
             raise RuntimeError("model stage is not promptable")
         reasoning_effort: ReasoningEffort | None
         if planner:
-            reasoning_effort = state.config.deployment.model.planner_reasoning_effort
+            planner_effort = state.config.deployment.model.planner_reasoning_effort
+            reasoning_effort = None if planner_effort == "none" else planner_effort
         else:
             worker_effort = state.config.deployment.model.worker_reasoning_effort
             reasoning_effort = None if worker_effort == "none" else worker_effort

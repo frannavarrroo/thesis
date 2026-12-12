@@ -139,7 +139,8 @@ async def run(config: dict[str, Any]) -> None:
                 return
             headers = message["headers"]
             if (
-                headers.get("content-disposition", "").partition(";")[0].strip().lower()
+                req.resource_type != "font"
+                and headers.get("content-disposition", "").partition(";")[0].strip().lower()
                 == "attachment"
             ):
                 await deny(req.url, "download", "download_disabled", req.method)

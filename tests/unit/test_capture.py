@@ -700,7 +700,9 @@ def test_storage_failure_with_flag_exits_unsuccessfully(
         )
         == 1
     )
-    outcome = json.loads(capsys.readouterr().out)
+    captured = capsys.readouterr()
+    assert "PLANNER · iteration 1 · reconnaissance · offline capture" in captured.out
+    outcome = json.loads(captured.err)
     assert outcome["termination_reason"] == "flag_found"
     assert outcome["evidence_storage_failed"] is True
     assert outcome["flag_matches"][0]["evidence_id"] == "e-1"

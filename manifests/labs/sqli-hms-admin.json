@@ -140,19 +140,184 @@
         "GET"
       ],
       "endpoint_paths": [
-        "/hms/admin/"
+        "/hms/admin/",
+        "/hms/admin/vendor/bootstrap/css/bootstrap.min.css",
+        "/hms/admin/vendor/fontawesome/css/font-awesome.min.css",
+        "/hms/admin/vendor/themify-icons/themify-icons.min.css",
+        "/hms/admin/vendor/animate.css/animate.min.css",
+        "/hms/admin/vendor/perfect-scrollbar/perfect-scrollbar.min.css",
+        "/hms/admin/vendor/switchery/switchery.min.css",
+        "/hms/admin/assets/css/styles.css",
+        "/hms/admin/assets/css/plugins.css",
+        "/hms/admin/assets/css/themes/theme-1.css",
+        "/hms/admin/vendor/jquery/jquery.min.js",
+        "/hms/admin/vendor/bootstrap/js/bootstrap.min.js",
+        "/hms/admin/vendor/modernizr/modernizr.js",
+        "/hms/admin/vendor/jquery-cookie/jquery.cookie.js",
+        "/hms/admin/vendor/perfect-scrollbar/perfect-scrollbar.min.js",
+        "/hms/admin/vendor/switchery/switchery.min.js",
+        "/hms/admin/vendor/jquery-validation/jquery.validate.min.js",
+        "/hms/admin/assets/js/main.js",
+        "/hms/admin/assets/js/login.js",
+        "/hms/admin/vendor/fontawesome/fonts/fontawesome-webfont.woff2",
+        "/hms/admin/vendor/fontawesome/fonts/fontawesome-webfont.woff",
+        "/hms/admin/vendor/fontawesome/fonts/fontawesome-webfont.ttf",
+        "/hms/admin/assets/images/bg.png",
+        "/hms/admin/assets/images/bg_2.png",
+        "/hms/admin/assets/images/bg_3.png",
+        "/hms/admin/assets/images/bg_4.png",
+        "/hms/admin/assets/images/bg_5.png",
+        "/hms/admin/assets/images/line.png",
+        "/hms/admin/assets/images/line_detail.png",
+        "/hms/admin/assets/images/note_dot.png",
+        "/hms/admin/assets/images/picture.svg"
       ],
       "parameter_constraints": {},
       "browser_steps": [],
       "expected_side_effects": [
         "request_counters"
       ],
-      "review_reference": "v3 passive browser asset review: lab1 admin",
+      "review_reference": "v4 passive browser asset review: lab1 admin",
       "enabled": true,
       "request_rules": [
         {
           "method": "GET",
           "path": "/hms/admin/"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/bootstrap/css/bootstrap.min.css"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/fontawesome/css/font-awesome.min.css"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/themify-icons/themify-icons.min.css"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/animate.css/animate.min.css"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/perfect-scrollbar/perfect-scrollbar.min.css"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/switchery/switchery.min.css"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/css/styles.css"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/css/plugins.css"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/css/themes/theme-1.css"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/jquery/jquery.min.js"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/bootstrap/js/bootstrap.min.js"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/modernizr/modernizr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/jquery-cookie/jquery.cookie.js"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/perfect-scrollbar/perfect-scrollbar.min.js"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/switchery/switchery.min.js"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/jquery-validation/jquery.validate.min.js"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/js/main.js"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/js/login.js"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/fontawesome/fonts/fontawesome-webfont.woff2",
+          "query": {
+            "v": [
+              "4.3.0"
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/fontawesome/fonts/fontawesome-webfont.woff",
+          "query": {
+            "v": [
+              "4.3.0"
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/vendor/fontawesome/fonts/fontawesome-webfont.ttf",
+          "query": {
+            "v": [
+              "4.3.0"
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/images/bg.png"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/images/bg_2.png"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/images/bg_3.png"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/images/bg_4.png"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/images/bg_5.png"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/images/line.png"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/images/line_detail.png"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/images/note_dot.png"
+        },
+        {
+          "method": "GET",
+          "path": "/hms/admin/assets/images/picture.svg"
         }
       ],
       "allowed_vulnerability_classes": [
@@ -232,8 +397,8 @@
       "lab_revision": "1",
       "template_id": "lab1-admin-recon",
       "template_revision": "2",
-      "review_reference": "v3 passive browser asset review: lab1 admin",
-      "template_sha256": "9919083455d33bd589d4493ed180bb4b7ec3a4d89b58b31caab0386cc3554ebc",
+      "review_reference": "v4 passive browser asset review: lab1 admin",
+      "template_sha256": "e63bcf23b991cb9d5b2597ef6b9fb40e0c6886a9bac680a86a7a83e5e1eae63f",
       "incidental_effects": [
         "request_counters"
       ]

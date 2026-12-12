@@ -8,7 +8,7 @@ model_call_seconds = 90.0
 tool_call_seconds = 60.0
 run_seconds = 900.0
 regex_seconds = 0.5
-model_input_tokens = 16384
+model_input_tokens = 32768
 model_output_tokens = 16384
 stored_response_bytes = 1048576
 browser_actions_per_call = 8
@@ -17,15 +17,15 @@ cancellation_grace_seconds = 10.0
 
 [model]
 provider = "openai-compatible"
-model_id = "gpt-5.4"
-worker_model_id = "gpt-5.4"
+model_id = "gpt-4o"
+worker_model_id = "gpt-4o"
 base_url = "https://api.openai.com/v1"
 mutable_alias = true
 tokenizer = "utf8-byte-ceiling-v1"
 truncation_algorithm = "drop-oldest-items-v1"
 structured_output = "function_calling"
-planner_reasoning_effort = "high"
-worker_reasoning_effort = "low"
+planner_reasoning_effort = "none"
+worker_reasoning_effort = "none"
 parameters = {}
 credential_reference = "env:OPENAI_API_KEY"
 
@@ -35,7 +35,7 @@ decoding = "declared-charset-else-utf8-replace"
 truncation = "prefix-bytes"
 
 [versions]
-prompt_revision = "live-v12"
+prompt_revision = "live-v14"
 tool_schema_revision = "2"
 browser = "chromium"
 browser_revision_source = "locked-playwright"

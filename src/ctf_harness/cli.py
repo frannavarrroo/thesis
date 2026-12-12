@@ -15,7 +15,12 @@ from ctf_harness.contracts.enums import TerminationReason
 from ctf_harness.contracts.run import RunInputs
 from ctf_harness.preflight import PreflightError, preflight_run
 from ctf_harness.runtime import MockRunExecutor, RunExecutor
-from ctf_harness.streaming import ChatStreamRenderer, write_json_line
+from ctf_harness.streaming import (
+    ChatStreamRenderer,
+    PlannerUIStreamRenderer,
+    RunStreamEvent,
+    write_json_line,
+)
 
 
 def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = None) -> int:
@@ -69,6 +74,8 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
         print(f"Configuration error: {message}", file=sys.stderr)
         return 2
     if state is not None:
+        planner_ui = PlannerUIStreamRenderer()
+        planner_ui.start()
         try:
             selected = executor
             if selected is None:
@@ -82,22 +89,23 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
                     if result.live_execution_available
                     else MockRunExecutor()
                 )
-            outcome = asyncio.run(
-                selected.execute(
-                    state,
-                    event_sink=(
-                        (
-                            ChatStreamRenderer()
-                            if args.debug_stream_format in {None, "chat"}
-                            else write_json_line
-                        )
-                        if args.debug_stream
-                        else None
-                    ),
+            if args.debug_stream:
+                debug_sink = (
+                    ChatStreamRenderer()
+                    if args.debug_stream_format in {None, "chat"}
+                    else write_json_line
                 )
-            )
+
+                def event_sink(event: RunStreamEvent) -> None:
+                    planner_ui(event)
+                    debug_sink(event)
+
+            else:
+                event_sink = planner_ui
+            outcome = asyncio.run(selected.execute(state, event_sink=event_sink))
         except Exception:
             # Adapter exceptions can contain secrets. Never echo their text.
+            planner_ui.finish("executor_failed")
             print("Execution error: executor_failed", file=sys.stderr)
             return 1
         if outcome.report_persistence_failed:
@@ -105,7 +113,8 @@ def main(argv: Sequence[str] | None = None, *, executor: RunExecutor | None = No
                 "Report persistence error: report_persistence_failed",
                 file=sys.stderr,
             )
-        print(outcome.model_dump_json(indent=2))
+        print(outcome.model_dump_json(), file=sys.stderr)
+        planner_ui.finish(outcome.termination_reason.value, outcome.diagnostic_code)
         return (
             1
             if outcome.report_persistence_failed

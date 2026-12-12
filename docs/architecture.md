@@ -75,7 +75,8 @@ adapter returns the raw model content so the controller can retain and reject it
 planner request carries `planner_reasoning_effort` from deployment configuration and
 worker requests carry `worker_reasoning_effort`. A worker effort of `none` omits the
 field and remains on Chat Completions, preserving the provider-default behavior. A
-nonzero worker effort routes through the Responses API, required by `gpt-5.4` when
+nonzero worker effort routes through the Responses API, required by reasoning-capable
+models when
 function tools are combined with nonzero reasoning effort. Planner and worker requests
 therefore use their configured reasoning efforts independently.
 The planner uses `model_id`; both HTTP and Browser workers use `worker_model_id`, which
@@ -151,15 +152,19 @@ serialized conversation. Model request events include the schema, effective reas
 effort, and all bounded system/user messages; model response events include complete
 content and usage metadata.
 
-The CLI's `--debug-stream` option renders events as a chat-style transcript to
-stderr and flushes each block. Full model messages appear as `SYSTEM`, `USER`, and
-`ASSISTANT` blocks; guards and routes are condensed, while tools use request/result
-blocks. ANSI colors are used only on a TTY and are disabled by `NO_COLOR`.
-`--debug-stream-format jsonl` preserves compact one-event-per-line output. Final
-outcome JSON remains exclusively on stdout. The sink is observational: exceptions
-while writing it disable further debug events but do not alter execution, reporting,
-or exit status. Events are not stored in `RunState` or report artifacts and no
-provider-token streaming is claimed.
+The CLI streams planner reasoning plus a compact phase/objective/task summary to
+stdout as the run UI. `--debug-stream` additionally renders full node/model events
+to stderr as a chat-style transcript and flushes each block. Full debug model
+messages appear as `SYSTEM`, `USER`, and `ASSISTANT` blocks; guards and routes are
+condensed, while tools use request/result blocks. ANSI colors are used only on a TTY
+and are disabled by `NO_COLOR`. `--debug-stream-format jsonl` preserves compact
+one-event-per-line output. The final outcome JSON is a compact line on stderr.
+Interactive stdout displays a looping working animation between planner messages and
+ends with a human-readable exit reason; redirected stdout omits the animation.
+`check-config` still writes its inspection JSON to stdout. The sinks are
+observational: exceptions while writing disable further events but do not alter
+execution, reporting, or exit status. Events are not stored in `RunState` or report
+artifacts and no provider-token streaming is claimed.
 
 Prepared tasks commit canonical ST-08 context and action fingerprints. Planned tasks
 carry no canonical fingerprints. ST-09 deduplication and controlled retries use those
@@ -349,7 +354,10 @@ with one passive source: stylesheet, image, or font. The capture layer repeats t
 template-specific check after the transport's broader connection allowlist check.
 External assets require browser-generated GET requests; active sources and HTTPWorker
 requests cannot use the exception. They count toward the request budget, but external
-asset response bodies are not captured as evidence or searched for flags.
+asset response bodies are not captured as evidence or searched for flags. Reviewed
+font resources remain `font` resources even when their response carries
+`Content-Disposition: attachment`; that header does not turn them into accepted browser
+downloads.
 
 ## Manifest semantics
 

@@ -42,7 +42,7 @@ from ctf_harness.contracts.tasks import (
 from ctf_harness.evidence_outline import EvidenceOutlineItem, evidence_outline
 from ctf_harness.ports import EvidenceStore
 
-PROMPT_REVISION = "live-v12"
+PROMPT_REVISION = "live-v14"
 PLANNER_PROMPT_REVISION = PROMPT_REVISION
 PLANNER_HISTORY_LIMIT = 6
 type WorkerStage = Literal["worker_prepare", "worker_interpret"]
@@ -126,7 +126,10 @@ prior results to choose targets, names, and payloads rather than guessing. When 
 than one class remains plausible, choose a discriminating probe. Treat
 `evidence_basis=reflection_only` or `no_change` as insufficient support for an
 exploitation success, even when the worker labels another part of its result
-positively.
+positively. Do not repeat a previously attempted action, template/input combination,
+or reconnaissance instruction unless current evidence gives a concrete reason to do
+so; explain that reason in the reasoning field. Reconnaissance is not mandatory to
+repeat once its evidence is sufficient; proceed to analysis or exploitation instead.
 
 ## ACTIONABILITY AND RETRIES
 
@@ -208,13 +211,19 @@ WORKER_PREPARE_SYSTEM_PROMPT = (
     "browser_sequence exactly as tool.steps; do not alter selectors, values, order, or "
     "target URL. "
     "For HTTPWorker, serialize every task input exactly once into the URL query or form "
-    "body location required by the permitted template. Also include every fixed query or "
-    "form field declared by the template exactly once. Do not omit an input when its value "
-    'is empty: for example, arbitrary query input q with value "" must appear as ?q= in '
-    "the URL. For a nonempty form body, set Content-Type to "
-    "application/x-www-form-urlencoded. For an SSRF task, serialize only an exact trusted "
-    "destination URL into the template's declared SSRF destination field; do not normalize, "
-    "rewrite, or invent the destination."
+    "body location required by the permitted template. Percent-encode every task input "
+    "before placing it into a URL query string: replace spaces with %20, single quotes "
+    "with %27, and double quotes with %22, and never leave raw spaces or quotes in the URL. "
+    "For form bodies, percent-encode each value using application/x-www-form-urlencoded "
+    "rules. Include every fixed query or form field declared by the template exactly once, "
+    "even when its reviewed value is empty. For example, a fixed form field `submit` whose "
+    'reviewed value is "" must appear in the form body as `submit=`; omitting it causes '
+    "`template_request_denied`. Do not omit an arbitrary input when its value is empty: "
+    'for example, arbitrary query input q with value "" must appear as ?q= in the URL. '
+    "For a nonempty form body, set "
+    "Content-Type to application/x-www-form-urlencoded. For an SSRF task, serialize only an "
+    "exact trusted destination URL into the template's declared SSRF destination field; do "
+    "not normalize, rewrite, or invent the destination."
 )
 
 WORKER_INTERPRET_SYSTEM_PROMPT = """\
@@ -566,7 +575,7 @@ class PlannerUntrustedData(Record):
 
 class PlannerProjection(Record):
     schema_version: Literal["4"] = "4"
-    prompt_revision: Literal["live-v12"] = "live-v12"
+    prompt_revision: Literal["live-v14"] = "live-v14"
     budget: PromptBudget
     trusted_context: PlannerTrustedContext
     untrusted_data: PlannerUntrustedData
@@ -668,7 +677,7 @@ type WorkerUntrustedData = Annotated[
 
 class WorkerProjection(Record):
     schema_version: Literal["3"] = "3"
-    prompt_revision: Literal["live-v12"] = "live-v12"
+    prompt_revision: Literal["live-v14"] = "live-v14"
     budget: PromptBudget
     trusted_context: WorkerTrustedContext
     untrusted_data: WorkerUntrustedData

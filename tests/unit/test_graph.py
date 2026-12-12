@@ -94,6 +94,28 @@ def test_worker_reasoning_effort_configuration_affects_workers_only(
     assert all(call.reasoning_effort == "low" for call in http.calls)
 
 
+def test_none_reasoning_effort_omits_planner_and_worker_requests(
+    deployment_file: Path,
+) -> None:
+    executor, planner, http, _, _ = executor_for(
+        [response(proposal().model_dump_json()), exhausted()],
+        [preparation(1), interpretation(1)],
+        tools=[result(1)],
+    )
+    state = asyncio.run(
+        executor.run(
+            fresh(
+                deployment_file,
+                planner_reasoning_effort="none",
+                worker_reasoning_effort="none",
+            )
+        )
+    )
+    assert state.termination_reason == TerminationReason.TASK_EXHAUSTED
+    assert all(call.reasoning_effort is None for call in planner.calls)
+    assert all(call.reasoning_effort is None for call in http.calls)
+
+
 def proposal(worker: Worker = Worker.HTTP, phase: Phase = Phase.RECONNAISSANCE) -> PlanTask:
     return PlanTask(
         kind="task",
@@ -801,7 +823,9 @@ def test_cli_injection_uses_graph(
         )
         == 0
     )
-    outcome = json.loads(capsys.readouterr().out)
+    captured = capsys.readouterr()
+    assert "PLANNER · iteration 1 · task_exhausted" in captured.out
+    outcome = json.loads(captured.err)
     assert outcome["execution_mode"] == "mock"
     assert outcome["termination_reason"] == "task_exhausted"
     assert outcome["iterations_used"] == 1
@@ -956,7 +980,8 @@ def test_cleanup_failure_is_not_success_and_is_not_retried(
     )
     captured = capsys.readouterr()
     assert "executor_failed" in captured.err and "PRIVATE" not in captured.err
-    assert captured.out == ""
+    assert "PLANNER · iteration 1 · task_exhausted" in captured.out
+    assert "PRIVATE" not in captured.out
     assert tool.close_calls == 1
 
 

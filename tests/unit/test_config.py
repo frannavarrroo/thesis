@@ -107,7 +107,7 @@ def test_component_validation_reference_must_resolve(deployment_file: Path) -> N
 def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
     configuration = inspect_configuration(deployment_file).configuration
     assert configuration.schema_version == "2"
-    assert configuration.versions.prompt_revision == "live-v12"
+    assert configuration.versions.prompt_revision == "live-v14"
     assert configuration.model.tokenizer == "utf8-byte-ceiling-v1"
     assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
     assert configuration.model.structured_output == "function_calling"
@@ -118,9 +118,9 @@ def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
 def test_worker_model_id_falls_back_to_planner_model(deployment_file: Path) -> None:
     inspection = inspect_configuration(deployment_file.parent / "deployment.live.example.toml")
     configuration = inspection.configuration.model
-    assert configuration.model_id == "gpt-5.4"
-    assert configuration.worker_model_id == "gpt-5.4"
-    assert configuration.effective_worker_model_id == "gpt-5.4"
+    assert configuration.model_id == "gpt-4o"
+    assert configuration.worker_model_id == "gpt-4o"
+    assert configuration.effective_worker_model_id == "gpt-4o"
     fallback = configuration.model_copy(
         update={"model_id": "planner-model", "worker_model_id": None}
     )
@@ -358,6 +358,13 @@ def test_browser_recon_templates_have_reviewed_passive_assets() -> None:
         ("http://fonts.gstatic.com", "font"),
         ("https://fonts.gstatic.com", "font"),
     }
+    assert {
+        "/hms/admin/vendor/bootstrap/css/bootstrap.min.css",
+        "/hms/admin/vendor/fontawesome/css/font-awesome.min.css",
+        "/hms/admin/assets/css/styles.css",
+        "/hms/admin/assets/js/login.js",
+        "/hms/admin/vendor/fontawesome/fonts/fontawesome-webfont.woff2",
+    } <= {rule.path for rule in lab1.request_rules}
     assert {(rule.origin, rule.source.value) for rule in lab3.external_assets} == {
         ("http://www.goglogo.com", "stylesheet"),
         ("https://www.goglogo.com", "stylesheet"),

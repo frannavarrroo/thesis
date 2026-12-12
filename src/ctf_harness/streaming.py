@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Literal, TextIO
@@ -231,3 +232,174 @@ class ChatStreamRenderer:
         if event.event_type == "node_end" and event.node == "report":
             self._label(f"REPORT · {payload.get('termination_reason', 'finished')}", "assistant")
             self._write()
+
+
+class PlannerUIStreamRenderer:
+    """Stream planner reasoning plus a compact decision summary to stdout."""
+
+    _WORKING_FRAMES = ("Working", "Working.", "Working..", "Working...")
+    _COLORS = {
+        "assistant": "32",
+        "dim": "2",
+        "error": "31",
+    }
+
+    def __init__(
+        self,
+        *,
+        stream: TextIO | None = None,
+        color: bool | None = None,
+        animate: bool | None = None,
+        interval_seconds: float = 0.5,
+    ) -> None:
+        self.stream = sys.stdout if stream is None else stream
+        self.color = (
+            self.stream.isatty() and "NO_COLOR" not in os.environ if color is None else color
+        )
+        self.animate = self.stream.isatty() if animate is None else animate
+        self.interval_seconds = interval_seconds
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._finished = False
+        self._working_index = 0
+        self._animation_line_visible = False
+
+    def _paint(self, text: str, style: str) -> str:
+        if not self.color:
+            return text
+        return f"\x1b[{self._COLORS[style]}m{text}\x1b[0m"
+
+    def _write(self, text: str = "") -> None:
+        try:
+            self.stream.write(text + "\n")
+            self.stream.flush()
+        except (OSError, ValueError):
+            self.animate = False
+
+    def _clear_animation_line(self) -> None:
+        if not self._animation_line_visible:
+            return
+        try:
+            self.stream.write("\r" + " " * max(map(len, self._WORKING_FRAMES)) + "\r")
+            self.stream.flush()
+        except (OSError, ValueError):
+            self.animate = False
+        finally:
+            self._animation_line_visible = False
+
+    def _animate(self) -> None:
+        index = self._working_index
+        while not self._stop_event.is_set():
+            frame = self._WORKING_FRAMES[index % len(self._WORKING_FRAMES)]
+            with self._lock:
+                if self._stop_event.is_set():
+                    break
+                try:
+                    self.stream.write("\r" + frame.ljust(max(map(len, self._WORKING_FRAMES))))
+                    self.stream.flush()
+                    self._animation_line_visible = True
+                except (OSError, ValueError):
+                    self.animate = False
+                    self._stop_event.set()
+                    break
+            index += 1
+            if self._stop_event.wait(self.interval_seconds):
+                break
+        self._working_index = index
+
+    def start(self) -> None:
+        with self._lock:
+            if (
+                not self.animate
+                or self._finished
+                or (self._thread is not None and self._thread.is_alive())
+            ):
+                return
+            self._stop_event.clear()
+            self._thread = threading.Thread(
+                target=self._animate,
+                name="planner-ui-working",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def stop_animation(self) -> None:
+        with self._lock:
+            self._stop_event.set()
+            thread = self._thread
+            self._thread = None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=max(1.0, self.interval_seconds * 2))
+        with self._lock:
+            self._clear_animation_line()
+
+    def finish(self, reason: str, diagnostic_code: str | None = None) -> None:
+        with self._lock:
+            if self._finished:
+                return
+            self._finished = True
+        self.stop_animation()
+        text = f"Exit reason: {reason}"
+        if diagnostic_code:
+            text += f" ({diagnostic_code})"
+        with self._lock:
+            self._write(self._paint(text, "assistant" if reason == "flag_found" else "error"))
+
+    def __call__(self, event: RunStreamEvent) -> None:
+        if event.event_type != "model_response" or event.node != "planner":
+            return
+        content = event.payload.get("content")
+        if not isinstance(content, str):
+            return
+        try:
+            decision = json.loads(content)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(decision, dict):
+            return
+        reasoning = decision.get("reasoning")
+        if not isinstance(reasoning, str):
+            return
+        kind = decision.get("kind")
+        if kind == "task":
+            task = decision.get("task")
+            if not isinstance(task, dict):
+                return
+            self.stop_animation()
+            self._write(
+                self._paint(
+                    f"PLANNER · iteration {event.iteration} · "
+                    f"{decision.get('phase', '')} · {decision.get('objective', '')}",
+                    "assistant",
+                )
+            )
+            self._write(
+                self._paint(
+                    f"{task.get('worker', '')} · {task.get('vulnerability_class', '')} · "
+                    f"{task.get('template_id', '')}@{task.get('template_revision', '')}",
+                    "dim",
+                )
+            )
+            inputs = task.get("inputs")
+            if isinstance(inputs, dict) and inputs:
+                self._write(
+                    "inputs: "
+                    + json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                )
+            self._write(f"reasoning: {reasoning}")
+            self._write()
+            self.start()
+            return
+        if kind == "task_exhausted":
+            self.stop_animation()
+            self._write(
+                self._paint(
+                    f"PLANNER · iteration {event.iteration} · task_exhausted · "
+                    f"{decision.get('reason', '')}",
+                    "assistant",
+                )
+            )
+            self._write(f"reasoning: {reasoning}")
+            self._write()
+            self.start()

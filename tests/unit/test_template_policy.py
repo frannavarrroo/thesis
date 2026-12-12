@@ -66,6 +66,45 @@ def test_closed_form_and_query_rules(query: str, body: bytes, allowed: bool) -> 
             authorize_request(template, "POST", url, headers, body)
 
 
+def test_empty_fixed_form_field_must_be_serialized() -> None:
+    template = ActionTemplate(
+        template_id="login",
+        revision="1",
+        description="Login fixture",
+        methods=("POST",),
+        endpoint_paths=("/login",),
+        parameter_constraints={},
+        browser_steps=(),
+        expected_side_effects=(),
+        review_reference="fixture",
+        enabled=True,
+        request_rules=(
+            RequestRule(
+                method="POST",
+                path="/login",
+                form={"submit": ("",)},
+                arbitrary_form=("username", "password"),
+            ),
+        ),
+    )
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    authorize_request(
+        template,
+        "POST",
+        "http://example.invalid/login",
+        headers,
+        b"username=admin&password=x&submit=",
+    )
+    with pytest.raises(PolicyViolation, match="template_request_denied"):
+        authorize_request(
+            template,
+            "POST",
+            "http://example.invalid/login",
+            headers,
+            b"username=admin&password=x",
+        )
+
+
 def test_cookie_header_can_be_merged_by_runtime_session() -> None:
     template = ActionTemplate(
         template_id="session-read",
