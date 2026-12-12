@@ -365,33 +365,43 @@ def test_prepare_and_interpret_have_distinct_tool_result_context(
 
 
 def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
+    planner_lower = PLANNER_SYSTEM_PROMPT.lower()
+    planner_prose = " ".join(PLANNER_SYSTEM_PROMPT.split())
     assert PLANNER_SYSTEM_PROMPT.startswith("# ROLE")
-    assert "## REASONING PROTOCOL" in PLANNER_SYSTEM_PROMPT
-    assert "## TACTICAL GUIDELINES" in PLANNER_SYSTEM_PROMPT
-    assert "## RECONNAISSANCE" in PLANNER_SYSTEM_PROMPT
-    assert "## SQL INJECTION" in PLANNER_SYSTEM_PROMPT
-    assert "## FILTER EVIDENCE" in PLANNER_SYSTEM_PROMPT
+    assert "SQL injection (`sqli`) and SSRF only" in PLANNER_SYSTEM_PROMPT
+    assert "## WORKERS AND CAPABILITIES" in PLANNER_SYSTEM_PROMPT
+    assert "## POLICY AND TEMPLATES" in PLANNER_SYSTEM_PROMPT
+    assert "## REASONING" in PLANNER_SYSTEM_PROMPT
+    assert "## READ-ONLY AND NON-DESTRUCTIVE PAYLOADS" in PLANNER_SYSTEM_PROMPT
+    assert "## STRATEGY AND ADAPTATION" in PLANNER_SYSTEM_PROMPT
     assert "## HARD RULES" in PLANNER_SYSTEM_PROMPT
     assert "exactly one actionable task" in PLANNER_SYSTEM_PROMPT
+    assert "HTTPWorker" in PLANNER_SYSTEM_PROMPT
+    assert "BrowserWorker" in PLANNER_SYSTEM_PROMPT
+    assert "browser_sequence" in PLANNER_SYSTEM_PROMPT
+    assert "ssrf_allowed_destinations" in PLANNER_SYSTEM_PROMPT
+    assert "free-form prose" in PLANNER_SYSTEM_PROMPT
+    assert "without labeled sections or numbered lists" in PLANNER_SYSTEM_PROMPT
+    assert "critical cybersecurity expert" in PLANNER_SYSTEM_PROMPT
+    assert "last worker assessment" in PLANNER_SYSTEM_PROMPT
+    assert "corresponding observation" in PLANNER_SYSTEM_PROMPT
+    assert "Never propose a destructive payload" in planner_prose
     assert "evidence_dependencies" in PLANNER_SYSTEM_PROMPT
     assert "exact same" in PLANNER_SYSTEM_PROMPT
     assert "Changing any payload or input" in PLANNER_SYSTEM_PROMPT
-    assert "CURRENT STATE" in PLANNER_SYSTEM_PROMPT
-    assert "BLOCKERS" in PLANNER_SYSTEM_PROMPT
-    assert "STRATEGY SELECTION" in PLANNER_SYSTEM_PROMPT
-    assert "INPUT DESIGN" in PLANNER_SYSTEM_PROMPT
-    assert "FILTER EVIDENCE" in PLANNER_SYSTEM_PROMPT
-    assert "Identify table names" in PLANNER_SYSTEM_PROMPT
-    assert "Identify column names" in PLANNER_SYSTEM_PROMPT
-    assert "UNION SELECT 1, 2" in PLANNER_SYSTEM_PROMPT
-    assert "form's action URL" in PLANNER_SYSTEM_PROMPT
-    assert "No local SQL-syntax validation tool is available" in PLANNER_SYSTEM_PROMPT
-    assert "mysql_syntax_check" not in PLANNER_SYSTEM_PROMPT
-    assert "## SSRF" in PLANNER_SYSTEM_PROMPT
-    assert "ssrf_allowed_destinations" in PLANNER_SYSTEM_PROMPT
+    assert "form's action URL" in planner_prose
     assert "not disclosed" in PLANNER_SYSTEM_PROMPT
+    assert "UNION" not in PLANNER_SYSTEM_PROMPT
+    assert "ERROR-BASED" not in PLANNER_SYSTEM_PROMPT
+    assert "Identify table names" not in PLANNER_SYSTEM_PROMPT
+    assert "Identify column names" not in PLANNER_SYSTEM_PROMPT
+    assert "## SQL INJECTION" not in PLANNER_SYSTEM_PROMPT
+    assert "## FILTER EVIDENCE" not in PLANNER_SYSTEM_PROMPT
+    assert "mysql_syntax_check" not in PLANNER_SYSTEM_PROMPT
     assert "CVE" not in PLANNER_SYSTEM_PROMPT
     assert "new_intents" not in PLANNER_SYSTEM_PROMPT
+    for term in ("filter", "filtering", "sanitiz", "waf", "blacklist"):
+        assert term not in planner_lower
     assert '"observation_spans":[]' in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "0 <= start < end" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "MUST refer only to" in WORKER_INTERPRET_SYSTEM_PROMPT

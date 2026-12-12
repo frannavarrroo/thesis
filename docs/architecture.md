@@ -491,18 +491,21 @@ general vulnerability oracle.
 Trusted context contains only the registered origin, neutral lab label, fixed method
 and read-only policy, exact SSRF destinations, operational template fields, immutable
 limits, current counters, phase, and objective. Internal class-bearing lab IDs,
-descriptions, review references, observables, and expected flags are excluded. The planner is instructed
-to use the requested target path for initial reconnaissance, then select any enabled
-template justified by prior evidence. It receives the user-supplied flag regex as a
+descriptions, review references, observables, and expected flags are excluded. The
+planner selects only enabled templates from the projection and must choose the worker
+compatible with the selected template. It receives the user-supplied flag regex as a
 controller-owned success condition; expected flags remain evaluator-only. A
 successful reconnaissance task is explicitly not run completion.
-The static planner instructions use Markdown sections for reasoning, tactical
-selection, reconnaissance, SQL injection, SSRF, filter evidence, actionability and
-retries, output shape, and hard rules. The target's vulnerability class is explicitly
-undisclosed, so the planner must differentiate the hypotheses through evidence.
-Guidance is limited to the current one-task reviewed-template architecture; it does
-not assume arbitrary script execution, component exploitation, FIG facts, multi-intent
-output, or a local SQL syntax-validation tool.
+The static planner instructions use Markdown sections for role, workers and
+capabilities, policy and templates, reasoning, read-only and non-destructive
+payloads, strategy and adaptation, actionability and retries, output shape, and hard
+rules. The target's vulnerability class is explicitly undisclosed, so the planner must
+differentiate the SQL injection and SSRF hypotheses through evidence. The prompt does
+not prescribe SQL injection techniques; the planner must derive its own strategy from
+the current evidence and templates. Guidance is limited to the current one-task
+reviewed-template architecture; it does not assume arbitrary script execution,
+component exploitation, FIG facts, multi-intent output, or a local SQL
+syntax-validation tool.
 Untrusted data contains any active task/result, the latest
 worker result, a catalogue of prior action fingerprints and outcomes, evidence-linked
 observations/hypotheses/findings, and planner conversation.
@@ -515,13 +518,13 @@ Evidence bytes, artifact locations, request/event ledgers, and the complete run
 configuration are not part of the projection.
 
 Planner task and exhaustion outputs require a nonblank free-form `reasoning` string.
-The static prompt asks for concise labeled context covering current state, blockers,
-strategy selection, designed template inputs, and observed filtering when present.
-The rationale is explanatory only and cannot authorize a task or alter protected
-state. Accepted reasoning remains part of the recorded planner messages and debug
-model response; it is not copied into `TaskRecord`, counters, policy, evidence,
-findings, or the deterministic report. Missing or whitespace-only reasoning is
-invalid model output and causes no task creation or tool dispatch.
+The static prompt asks for continuous prose covering current state, blockers, strategy
+selection, designed template inputs, and adaptation to the last worker assessment and
+corresponding observation. The rationale is explanatory only and cannot authorize a
+task or alter protected state. Accepted reasoning remains part of the recorded planner
+messages and debug model response; it is not copied into `TaskRecord`, counters,
+policy, evidence, findings, or the deterministic report. Missing or whitespace-only
+reasoning is invalid model output and causes no task creation or tool dispatch.
 
 The canonical role/content JSON is measured with `utf8-byte-ceiling-v1`, which counts
 one UTF-8 byte as one conservative token. The projection fits the configured

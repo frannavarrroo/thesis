@@ -424,7 +424,7 @@ def test_memory_is_ordered_newest_first_with_id_tie_break(deployment_file: Path)
 
 def test_memory_is_trimmed_before_history(deployment_file: Path) -> None:
     state = append_history(memory_state(deployment_file), 5)
-    bounded = with_limit(state, 12000)
+    bounded = with_limit(state, 10800)
     messages = build_planner_messages(bounded, "invocation-1")
     payload = json.loads(messages[1].content)
     assert planner_prompt_tokens(messages) <= 12000

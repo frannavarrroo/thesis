@@ -1,15 +1,18 @@
 # Prompt assets
 
 Planner and worker prompts are implemented as code in `ctf_harness.prompts` with the
-shared bundle revision `live-v10`. Trusted system instructions are static;
+shared bundle revision `live-v12`. Trusted system instructions are static;
 controller facts are separated from target/model-derived `untrusted_data` in the user
 message.
 
-The planner system prompt uses explicit Markdown sections for role, reasoning,
-tactical guidelines, reconnaissance, SQL injection, filter evidence, actionability,
-output shape, and hard rules. It is adapted to the current one-task reviewed-template
-architecture and does not assume FIG facts, multi-intent output, arbitrary script
-execution, unsupported vulnerability classes, or a local SQL-syntax validation tool.
+The planner system prompt uses explicit Markdown sections for role, workers and
+capabilities, policy and templates, reasoning, read-only and non-destructive payloads,
+strategy and adaptation, actionability and retries, output shape, and hard rules. It
+states that the vulnerability scope is SQL injection and SSRF, while leaving the
+choice of exploitation technique to the planner. It is adapted to the current
+one-task reviewed-template architecture and does not assume FIG facts, multi-intent
+output, arbitrary script execution, unsupported vulnerability classes, or a local
+SQL-syntax validation tool.
 
 The planner receives at most the last six planner-channel messages in insertion
 order. Worker prepare and interpret stages each receive a fresh two-message context
@@ -27,11 +30,12 @@ reserved for an exact repeat of the same template, method, path, and input value
 Changing any payload creates a new action with empty retry fields.
 
 Every planner task or exhaustion response includes a required free-form `reasoning`
-string. The static planner prompt asks for labeled current state, blockers, strategy
-selection, designed template inputs, and observed filtering when applicable. The
-rationale is advisory and cannot authorize actions or override policy. It remains in
-planner message history and debug model responses, but is not copied into task
-authorization, protected state, or the deterministic report.
+string. The static planner prompt asks for continuous prose covering current state,
+blockers, strategy selection, designed template inputs, and adaptation to the last
+worker assessment and corresponding observation. The rationale is advisory and cannot
+authorize actions or override policy. It remains in planner message history and debug
+model responses, but is not copied into task authorization, protected state, or the
+deterministic report.
 
 Worker interpretation may cite only evidence produced by the current task's tool
 result. Prior observations and task evidence dependencies are comparison context and
