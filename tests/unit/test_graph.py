@@ -32,10 +32,14 @@ def fresh(
     maximum: int = 30,
     input_tokens: int | None = None,
     planner_reasoning_effort: str = "medium",
+    worker_reasoning_effort: str = "none",
 ) -> RunState:
     inspection = inspect_configuration(deployment_file)
     model = inspection.configuration.model.model_copy(
-        update={"planner_reasoning_effort": planner_reasoning_effort}
+        update={
+            "planner_reasoning_effort": planner_reasoning_effort,
+            "worker_reasoning_effort": worker_reasoning_effort,
+        }
     )
     deployment = inspection.configuration.model_copy(update={"model": model})
     inspection = inspection.model_copy(update={"configuration": deployment})
@@ -66,6 +70,28 @@ def test_planner_reasoning_effort_configuration_does_not_affect_workers(
     assert state.termination_reason == TerminationReason.TASK_EXHAUSTED
     assert all(call.reasoning_effort == "high" for call in planner.calls)
     assert all(call.reasoning_effort is None for call in http.calls)
+
+
+def test_worker_reasoning_effort_configuration_affects_workers_only(
+    deployment_file: Path,
+) -> None:
+    executor, planner, http, _, _ = executor_for(
+        [response(proposal().model_dump_json()), exhausted()],
+        [preparation(1), interpretation(1)],
+        tools=[result(1)],
+    )
+    state = asyncio.run(
+        executor.run(
+            fresh(
+                deployment_file,
+                planner_reasoning_effort="high",
+                worker_reasoning_effort="low",
+            )
+        )
+    )
+    assert state.termination_reason == TerminationReason.TASK_EXHAUSTED
+    assert all(call.reasoning_effort == "high" for call in planner.calls)
+    assert all(call.reasoning_effort == "low" for call in http.calls)
 
 
 def proposal(worker: Worker = Worker.HTTP, phase: Phase = Phase.RECONNAISSANCE) -> PlanTask:

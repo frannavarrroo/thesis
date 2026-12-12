@@ -249,6 +249,35 @@ def test_planner_reasoning_effort_override_is_forwarded(
     assert chat.structured_calls == []
 
 
+def test_worker_reasoning_effort_routes_worker_through_responses_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "SECRET")
+    chat = FakeChat()
+    responses_chat = FakeChat(
+        content=(
+            '{"task_id":"task-1","tool":{"kind":"http","method":"GET",'
+            '"url":"http://example.invalid","headers":[],"body":null,"steps":[]}}'
+        )
+    )
+
+    def create(**kwargs: Any) -> FakeChat:
+        return responses_chat if kwargs["use_responses_api"] else chat
+
+    monkeypatch.setattr(openai_compatible, "ChatOpenAI", create)
+    inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
+    adapter = OpenAICompatibleModel(
+        inspection.configuration.model,
+        inspection.configuration.limits,
+    )
+    asyncio.run(adapter.invoke(model_request("WorkerPreparation", reasoning_effort="low")))
+    ((schema, structured_kwargs),) = responses_chat.structured_calls
+    assert schema is WorkerPreparationOutput
+    assert structured_kwargs["reasoning_effort"] == "low"
+    assert structured_kwargs["strict"] is True
+    assert chat.structured_calls == []
+
+
 def test_structured_output_parse_failure_preserves_raw_tool_arguments(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -368,5 +397,8 @@ def test_live_roles_use_separate_planner_and_worker_models(deployment_file: Path
     inspection = inspect_configuration(deployment_file.parent / "deployment.live.example.toml")
     planner, worker = role_model_configurations(inspection.configuration.model)
     assert planner.model_id == "gpt-5.4"
-    assert worker.model_id == "gpt-4o"
-    assert worker.effective_worker_model_id == "gpt-4o"
+    assert planner.planner_reasoning_effort == "high"
+    assert planner.worker_reasoning_effort == "low"
+    assert worker.model_id == "gpt-5.4"
+    assert worker.effective_worker_model_id == "gpt-5.4"
+    assert worker.worker_reasoning_effort == "low"

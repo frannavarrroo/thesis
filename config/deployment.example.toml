@@ -24,6 +24,7 @@ parameters = {}
 mutable_alias = false
 structured_output = "function_calling"
 planner_reasoning_effort = "medium"
+worker_reasoning_effort = "none"
 
 [capture]
 textual_media_types = ["text/html", "text/plain", "application/json", "application/xml"]

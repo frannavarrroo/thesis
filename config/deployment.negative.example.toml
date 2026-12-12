@@ -9,7 +9,7 @@ tool_call_seconds = 60.0
 run_seconds = 900.0
 regex_seconds = 0.5
 model_input_tokens = 16384
-model_output_tokens = 2048
+model_output_tokens = 16384
 stored_response_bytes = 1048576
 browser_actions_per_call = 8
 target_requests_per_run = 20
@@ -18,13 +18,14 @@ cancellation_grace_seconds = 10.0
 [model]
 provider = "openai-compatible"
 model_id = "gpt-5.4"
-worker_model_id = "gpt-4o"
+worker_model_id = "gpt-5.4"
 base_url = "https://api.openai.com/v1"
 mutable_alias = true
 tokenizer = "utf8-byte-ceiling-v1"
 truncation_algorithm = "drop-oldest-items-v1"
 structured_output = "function_calling"
-planner_reasoning_effort = "medium"
+planner_reasoning_effort = "high"
+worker_reasoning_effort = "low"
 parameters = {}
 credential_reference = "env:OPENAI_API_KEY"
 

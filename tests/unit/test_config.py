@@ -112,14 +112,15 @@ def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
     assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
     assert configuration.model.structured_output == "function_calling"
     assert configuration.model.planner_reasoning_effort == "medium"
+    assert configuration.model.worker_reasoning_effort == "none"
 
 
 def test_worker_model_id_falls_back_to_planner_model(deployment_file: Path) -> None:
     inspection = inspect_configuration(deployment_file.parent / "deployment.live.example.toml")
     configuration = inspection.configuration.model
     assert configuration.model_id == "gpt-5.4"
-    assert configuration.worker_model_id == "gpt-4o"
-    assert configuration.effective_worker_model_id == "gpt-4o"
+    assert configuration.worker_model_id == "gpt-5.4"
+    assert configuration.effective_worker_model_id == "gpt-5.4"
     fallback = configuration.model_copy(
         update={"model_id": "planner-model", "worker_model_id": None}
     )
@@ -147,6 +148,31 @@ def test_planner_reasoning_effort_rejects_unknown_values(
 ) -> None:
     model = inspect_configuration(deployment_file).configuration.model.model_dump()
     model["planner_reasoning_effort"] = value
+    with pytest.raises(ValidationError):
+        ModelConfiguration.model_validate(model)
+
+
+@pytest.mark.parametrize("effort", ["none", "low", "medium", "high", "xhigh"])
+def test_worker_reasoning_effort_accepts_supported_values(
+    deployment_file: Path, effort: str
+) -> None:
+    model = inspect_configuration(deployment_file).configuration.model.model_dump()
+    model["worker_reasoning_effort"] = effort
+    assert ModelConfiguration.model_validate(model).worker_reasoning_effort == effort
+
+
+def test_worker_reasoning_effort_defaults_to_none(deployment_file: Path) -> None:
+    model = inspect_configuration(deployment_file).configuration.model.model_dump()
+    del model["worker_reasoning_effort"]
+    assert ModelConfiguration.model_validate(model).worker_reasoning_effort == "none"
+
+
+@pytest.mark.parametrize("value", ["minimal", "max", "HIGH", "", None])
+def test_worker_reasoning_effort_rejects_unknown_values(
+    deployment_file: Path, value: object
+) -> None:
+    model = inspect_configuration(deployment_file).configuration.model.model_dump()
+    model["worker_reasoning_effort"] = value
     with pytest.raises(ValidationError):
         ModelConfiguration.model_validate(model)
 

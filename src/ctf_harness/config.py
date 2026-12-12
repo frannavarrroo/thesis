@@ -42,6 +42,7 @@ class ModelConfiguration(Record):
     truncation_algorithm: Literal["drop-oldest-items-v1"]
     structured_output: Literal["function_calling"] = "function_calling"
     planner_reasoning_effort: ReasoningEffort = "medium"
+    worker_reasoning_effort: ReasoningEffort = "none"
     parameters: dict[str, JsonValue]
     credential_reference: Identifier | None = None
 

@@ -20,7 +20,7 @@ from ctf_harness.contracts.enums import (
     Worker,
 )
 from ctf_harness.contracts.evidence import ExecutionEvent, MessageRecord, RequestAttempt
-from ctf_harness.contracts.model import ModelUsage
+from ctf_harness.contracts.model import ModelUsage, ReasoningEffort
 from ctf_harness.contracts.run import NONTERMINAL_TASKS, RunState, validate_transition
 from ctf_harness.contracts.tasks import (
     PlannerDecision,
@@ -541,13 +541,17 @@ class _Controller:
             messages = build_worker_messages(state, stage, invocation, self.store)
         else:
             raise RuntimeError("model stage is not promptable")
+        reasoning_effort: ReasoningEffort | None
+        if planner:
+            reasoning_effort = state.config.deployment.model.planner_reasoning_effort
+        else:
+            worker_effort = state.config.deployment.model.worker_reasoning_effort
+            reasoning_effort = None if worker_effort == "none" else worker_effort
         request = ModelRequest(
             invocation_id=invocation,
             messages=messages,
             output_schema_id=schema,
-            reasoning_effort=(
-                state.config.deployment.model.planner_reasoning_effort if planner else None
-            ),
+            reasoning_effort=reasoning_effort,
             timeout_seconds=state.config.deployment.limits.model_call_seconds,
             max_output_tokens=state.config.deployment.limits.model_output_tokens,
         )
