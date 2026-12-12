@@ -107,7 +107,7 @@ def test_component_validation_reference_must_resolve(deployment_file: Path) -> N
 def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
     configuration = inspect_configuration(deployment_file).configuration
     assert configuration.schema_version == "2"
-    assert configuration.versions.prompt_revision == "live-v14"
+    assert configuration.versions.prompt_revision == "live-v15"
     assert configuration.model.tokenizer == "utf8-byte-ceiling-v1"
     assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
     assert configuration.model.structured_output == "function_calling"
@@ -118,9 +118,9 @@ def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
 def test_worker_model_id_falls_back_to_planner_model(deployment_file: Path) -> None:
     inspection = inspect_configuration(deployment_file.parent / "deployment.live.example.toml")
     configuration = inspection.configuration.model
-    assert configuration.model_id == "gpt-4o"
-    assert configuration.worker_model_id == "gpt-4o"
-    assert configuration.effective_worker_model_id == "gpt-4o"
+    assert configuration.model_id == "gpt-5.4"
+    assert configuration.worker_model_id == "gpt-5.4"
+    assert configuration.effective_worker_model_id == "gpt-5.4"
     fallback = configuration.model_copy(
         update={"model_id": "planner-model", "worker_model_id": None}
     )
@@ -291,14 +291,24 @@ def test_every_reviewed_lab_has_browser_reconnaissance() -> None:
             ), lab.lab_id
 
 
-def test_every_reviewed_lab_allows_both_exploit_hypotheses() -> None:
+def test_reviewed_labs_declare_expected_exploit_hypotheses() -> None:
     for config_name in (
         "deployment.live.example.toml",
         "deployment.negative.example.toml",
     ):
         inspection = inspect_configuration(ROOT / "config" / config_name)
         for lab in inspection.labs:
-            assert {"sqli", "ssrf"} <= {item.value for item in lab.supported_vulnerability_classes}
+            classes = {item.value for item in lab.supported_vulnerability_classes}
+            assert "sqli" in classes
+            if lab.lab_id == "sql-lab2-level1":
+                assert "ssrf" not in classes
+                assert not lab.ssrf.available
+                assert not lab.ssrf.allowed_destinations
+                assert not any(
+                    template.ssrf_destination_fields for template in lab.action_templates
+                )
+                continue
+            assert "ssrf" in classes
             assert lab.ssrf.available
             assert lab.ssrf.allowed_destinations
             assert any(

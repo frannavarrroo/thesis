@@ -473,7 +473,7 @@ def test_uncertified_vulnerability_class_is_rejected(deployment_file: Path) -> N
     assert not http.calls and not browser.calls and not tool.calls
 
 
-def test_lab_accepts_sqli_and_ssrf_hypotheses_on_the_same_probe_template() -> None:
+def test_lab2_accepts_sqli_hypothesis() -> None:
     inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
     state = initial_state(
         "cross-class-probes",
@@ -484,30 +484,7 @@ def test_lab_accepts_sqli_and_ssrf_hypotheses_on_the_same_probe_template() -> No
         ),
         inspection,
     )
-    destination = "http://172.30.2.10/level1.php"
     plans = [
-        response(
-            json.dumps(
-                {
-                    "kind": "task",
-                    "reasoning": "CURRENT STATE: test the SSRF hypothesis.",
-                    "phase": "vulnerability_analysis",
-                    "transition_reason": "test_ssrf_hypothesis",
-                    "objective": "probe_reviewed_input",
-                    "task": {
-                        "worker": "HTTPWorker",
-                        "vulnerability_class": "ssrf",
-                        "template_id": "lab2-level1",
-                        "template_revision": "1",
-                        "inputs": {"q": destination},
-                        "evidence_dependencies": [],
-                        "retry_of": None,
-                        "retry_reason": None,
-                        "retry_evidence": [],
-                    },
-                }
-            )
-        ),
         response(
             json.dumps(
                 {
@@ -540,21 +517,6 @@ def test_lab_accepts_sqli_and_ssrf_hypotheses_on_the_same_probe_template() -> No
                     "tool": {
                         "kind": "http",
                         "method": "GET",
-                        "url": "http://172.30.2.10/level1.php?q=http%3A%2F%2F172.30.2.10%2Flevel1.php",
-                        "headers": {},
-                        "body": None,
-                    },
-                }
-            )
-        ),
-        interpretation(1),
-        response(
-            json.dumps(
-                {
-                    "task_id": "task-2",
-                    "tool": {
-                        "kind": "http",
-                        "method": "GET",
                         "url": "http://172.30.2.10/level1.php?q=%27",
                         "headers": {},
                         "body": None,
@@ -562,19 +524,16 @@ def test_lab_accepts_sqli_and_ssrf_hypotheses_on_the_same_probe_template() -> No
                 }
             )
         ),
-        interpretation(2),
+        interpretation(1),
     ]
-    executor, _, _, _, tool = executor_for(plans, http, tools=[result(1), result(2)])
+    executor, _, _, _, tool = executor_for(plans, http, tools=[result(1)])
     finished = asyncio.run(executor.run(state))
     assert finished.termination_reason == TerminationReason.TASK_EXHAUSTED
-    assert [task.proposal.vulnerability_class.value for task in finished.tasks] == [
-        "ssrf",
-        "sqli",
-    ]
-    assert len(tool.calls) == 2
+    assert [task.proposal.vulnerability_class.value for task in finished.tasks] == ["sqli"]
+    assert len(tool.calls) == 1
 
 
-def test_ssrf_proposal_with_forbidden_destination_is_rejected_before_dispatch() -> None:
+def test_lab2_ssrf_proposal_is_rejected_before_dispatch() -> None:
     inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
     state = initial_state(
         "forbidden-ssrf-destination",
@@ -585,6 +544,8 @@ def test_ssrf_proposal_with_forbidden_destination_is_rejected_before_dispatch() 
         ),
         inspection,
     )
+    assert "ssrf" not in {item.value for item in state.config.supported_vulnerability_classes}
+    assert not state.config.ssrf.available
     task = proposal().model_copy(
         update={
             "task": TaskProposal(

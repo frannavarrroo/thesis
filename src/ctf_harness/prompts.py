@@ -42,7 +42,7 @@ from ctf_harness.contracts.tasks import (
 from ctf_harness.evidence_outline import EvidenceOutlineItem, evidence_outline
 from ctf_harness.ports import EvidenceStore
 
-PROMPT_REVISION = "live-v14"
+PROMPT_REVISION = "live-v15"
 PLANNER_PROMPT_REVISION = PROMPT_REVISION
 PLANNER_HISTORY_LIMIT = 6
 type WorkerStage = Literal["worker_prepare", "worker_interpret"]
@@ -69,6 +69,10 @@ The run succeeds only when the controller detects a flag matching
 `trusted_context.scope.success_regex`. A successful fetch, reconnaissance task, or
 read is not run completion. Do not invent IDs, evidence, routes, counters, templates,
 or tool calls.
+
+Your primary objective is to retrieve the flag, not merely to explore the target,
+enumerate endpoints, or accumulate observations. Use reconnaissance and analysis only
+as necessary to reach that objective.
 
 ## WORKERS AND CAPABILITIES
 
@@ -575,7 +579,7 @@ class PlannerUntrustedData(Record):
 
 class PlannerProjection(Record):
     schema_version: Literal["4"] = "4"
-    prompt_revision: Literal["live-v14"] = "live-v14"
+    prompt_revision: Literal["live-v15"] = "live-v15"
     budget: PromptBudget
     trusted_context: PlannerTrustedContext
     untrusted_data: PlannerUntrustedData
@@ -677,7 +681,7 @@ type WorkerUntrustedData = Annotated[
 
 class WorkerProjection(Record):
     schema_version: Literal["3"] = "3"
-    prompt_revision: Literal["live-v14"] = "live-v14"
+    prompt_revision: Literal["live-v15"] = "live-v15"
     budget: PromptBudget
     trusted_context: WorkerTrustedContext
     untrusted_data: WorkerUntrustedData

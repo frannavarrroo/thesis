@@ -209,11 +209,13 @@ def test_live_planner_context_is_blind_to_vulnerability_class() -> None:
         trusted = payload["trusted_context"]
         assert trusted["scope"]["lab_label"] == lab.agent_label
         assert lab.lab_id not in content
-        assert set(trusted["policy"]["supported_vulnerability_classes"]) == {
+        expected_classes = {
             VulnerabilityClass.RECONNAISSANCE.value,
             VulnerabilityClass.SQLI.value,
-            VulnerabilityClass.SSRF.value,
         }
+        if lab.ssrf.available:
+            expected_classes.add(VulnerabilityClass.SSRF.value)
+        assert set(trusted["policy"]["supported_vulnerability_classes"]) == expected_classes
         assert trusted["policy"]["ssrf_allowed_destinations"] == list(lab.ssrf.allowed_destinations)
         for template in trusted["policy"]["enabled_action_templates"]:
             assert "description" not in template

@@ -76,7 +76,8 @@ separately by `worker_reasoning_effort`.
 
 `model_id` selects the planner model and `worker_model_id` selects the shared HTTP and
 Browser worker model. If `worker_model_id` is omitted, workers use `model_id`. The
-shipped live profiles use `gpt-4o` for both roles with reasoning effort `none`.
+shipped live profiles use `gpt-5.4` for both roles with planner effort `high` and
+worker effort `low`.
 
 Worker preparation and interpretation use fully required, flat wire schemas with
 `strict=true` function calling. HTTP headers are emitted as name/value pairs and are

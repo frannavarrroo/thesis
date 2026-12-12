@@ -4,8 +4,8 @@
   "model_profile": {
     "deployment_config": "config/deployment.live.example.toml",
     "provider": "openai-compatible",
-    "model_id": "gpt-4o",
-    "worker_model_id": "gpt-4o",
+    "model_id": "gpt-5.4",
+    "worker_model_id": "gpt-5.4",
     "mutable_alias": true
   },
   "repetitions": 3,

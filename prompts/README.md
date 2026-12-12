@@ -1,7 +1,7 @@
 # Prompt assets
 
 Planner and worker prompts are implemented as code in `ctf_harness.prompts` with the
-shared bundle revision `live-v14`. Trusted system instructions are static;
+shared bundle revision `live-v15`. Trusted system instructions are static;
 controller facts are separated from target/model-derived `untrusted_data` in the user
 message.
 

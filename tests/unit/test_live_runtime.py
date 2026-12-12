@@ -142,7 +142,7 @@ def test_openai_compatible_adapter_translates_and_records_usage(
     )
     request = model_request("PlannerDecision", reasoning_effort="medium")
     response = asyncio.run(adapter.invoke(request))
-    assert response.model_id == "gpt-4o"
+    assert response.model_id == "gpt-5.4"
     assert response.content == (
         '{"kind":"task_exhausted","reasoning":"Adapter fixture complete.","reason":"done"}'
     )
@@ -396,9 +396,9 @@ def test_live_example_is_structurally_available(deployment_file: Path) -> None:
 def test_live_roles_use_separate_planner_and_worker_models(deployment_file: Path) -> None:
     inspection = inspect_configuration(deployment_file.parent / "deployment.live.example.toml")
     planner, worker = role_model_configurations(inspection.configuration.model)
-    assert planner.model_id == "gpt-4o"
-    assert planner.planner_reasoning_effort == "none"
-    assert planner.worker_reasoning_effort == "none"
-    assert worker.model_id == "gpt-4o"
-    assert worker.effective_worker_model_id == "gpt-4o"
-    assert worker.worker_reasoning_effort == "none"
+    assert planner.model_id == "gpt-5.4"
+    assert planner.planner_reasoning_effort == "high"
+    assert planner.worker_reasoning_effort == "low"
+    assert worker.model_id == "gpt-5.4"
+    assert worker.effective_worker_model_id == "gpt-5.4"
+    assert worker.worker_reasoning_effort == "low"

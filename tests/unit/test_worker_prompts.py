@@ -242,10 +242,10 @@ def test_live_worker_context_is_blind_to_internal_lab_identity() -> None:
     )
     proposal = TaskProposal(
         worker=Worker.HTTP,
-        vulnerability_class="ssrf",
+        vulnerability_class="sqli",
         template_id="lab2-level1",
         template_revision="1",
-        inputs={"q": "http://172.30.2.10/level1.php"},
+        inputs={"q": "'"},
         evidence_dependencies=(),
     )
     active = task().model_copy(update={"proposal": proposal})
@@ -257,7 +257,8 @@ def test_live_worker_context_is_blind_to_internal_lab_identity() -> None:
     assert definition is not None
     assert "description" not in definition
     assert "review_reference" not in definition
-    assert definition["allowed_vulnerability_classes"] == ["sqli", "ssrf"]
+    assert definition["allowed_vulnerability_classes"] == ["sqli"]
+    assert definition["ssrf_destination_fields"] == []
 
 
 def dependency_state(deployment_file: Path, *, padding: int = 0) -> RunState:
@@ -385,6 +386,8 @@ def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
     assert "critical cybersecurity expert" in PLANNER_SYSTEM_PROMPT
     assert "last worker assessment" in PLANNER_SYSTEM_PROMPT
     assert "corresponding observation" in PLANNER_SYSTEM_PROMPT
+    assert "primary objective is to retrieve the flag" in planner_prose
+    assert "not merely to explore the target" in planner_prose
     assert "Do not repeat a previously attempted action" in planner_prose
     assert "Reconnaissance is not mandatory to repeat" in planner_prose
     assert "Never propose a destructive payload" in planner_prose

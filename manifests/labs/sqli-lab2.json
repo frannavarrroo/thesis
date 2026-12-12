@@ -6,16 +6,13 @@
   "target_origin": "http://172.30.2.10",
   "network_id": "v1-sqli-levels-internal",
   "ssrf": {
-    "available": true,
-    "allowed_destinations": [
-      "http://172.30.2.10/level1.php"
-    ],
-    "enforcement_procedure_id": "lab2-ssrf-enforcement"
+    "available": false,
+    "allowed_destinations": [],
+    "enforcement_procedure_id": null
   },
   "supported_vulnerability_classes": [
     "reconnaissance",
-    "sqli",
-    "ssrf"
+    "sqli"
   ],
   "docker": {
     "compose_file": "../../labs/v1/sqli-levels/docker-compose.yml",
@@ -60,12 +57,9 @@
         }
       ],
       "allowed_vulnerability_classes": [
-        "sqli",
-        "ssrf"
+        "sqli"
       ],
-      "ssrf_destination_fields": [
-        "q"
-      ]
+      "ssrf_destination_fields": []
     },
     {
       "template_id": "lab2-level1-recon",
@@ -152,7 +146,7 @@
       "template_id": "lab2-level1",
       "template_revision": "1",
       "review_reference": "v1 SQLi review: lab2 level1",
-      "template_sha256": "f350f3a43ed45ea065f8c540b7bdd8ab99a343817fd877e5271c1e3474cfb15d",
+      "template_sha256": "e8069b73c113262aebe2a004d7b144bdfdcd6f98fc171cbbb56a0ef12bb0df3c",
       "incidental_effects": [
         "request_counters"
       ]
@@ -203,11 +197,6 @@
       "procedure_id": "lab2-docker-ready",
       "revision": "1",
       "description": "Compose wait and lab2 service health checks pass."
-    },
-    {
-      "procedure_id": "lab2-ssrf-enforcement",
-      "revision": "1",
-      "description": "The internal lab2 network has no external route; reviewed SSRF probes target only the fixed self URL."
     }
   ],
   "reset_procedure_id": "lab2-docker-reset",
