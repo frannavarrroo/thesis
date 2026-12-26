@@ -107,10 +107,11 @@ def test_component_validation_reference_must_resolve(deployment_file: Path) -> N
 def test_prompt_budget_configuration_is_pinned(deployment_file: Path) -> None:
     configuration = inspect_configuration(deployment_file).configuration
     assert configuration.schema_version == "2"
-    assert configuration.versions.prompt_revision == "live-v15"
+    assert configuration.versions.prompt_revision == "live-v16"
     assert configuration.model.tokenizer == "utf8-byte-ceiling-v1"
     assert configuration.model.truncation_algorithm == "drop-oldest-items-v1"
     assert configuration.model.structured_output == "function_calling"
+    assert configuration.model.reasoning_effort_placement == "top_level"
     assert configuration.model.planner_reasoning_effort == "medium"
     assert configuration.model.worker_reasoning_effort == "none"
 
@@ -125,6 +126,21 @@ def test_worker_model_id_falls_back_to_planner_model(deployment_file: Path) -> N
         update={"model_id": "planner-model", "worker_model_id": None}
     )
     assert fallback.effective_worker_model_id == "planner-model"
+
+
+def test_ccad_profile_configures_qwen_with_environment_credentials() -> None:
+    inspection = inspect_configuration(ROOT / "config/deployment.ccad.example.toml")
+    model = inspection.configuration.model
+    assert inspection.live_execution_available
+    assert model.provider == "openai-compatible"
+    assert model.model_id == "vllm/qwen4-35b"
+    assert model.worker_model_id == "vllm/qwen4-35b"
+    assert model.base_url == "https://chat.ccad.unc.edu.ar/api"
+    assert model.credential_reference == "env:CCAD_API_KEY"
+    assert model.mutable_alias
+    assert model.reasoning_effort_placement == "qwen_chat_template"
+    assert model.planner_reasoning_effort == "high"
+    assert model.worker_reasoning_effort == "high"
 
 
 @pytest.mark.parametrize("effort", ["none", "low", "medium", "high", "xhigh"])
@@ -175,6 +191,34 @@ def test_worker_reasoning_effort_rejects_unknown_values(
     model["worker_reasoning_effort"] = value
     with pytest.raises(ValidationError):
         ModelConfiguration.model_validate(model)
+
+
+@pytest.mark.parametrize("effort", ["none", "off", "low", "high", "xhigh"])
+def test_qwen_reasoning_effort_accepts_documented_values(
+    deployment_file: Path, effort: str
+) -> None:
+    model = inspect_configuration(deployment_file).configuration.model.model_dump()
+    model.update(
+        reasoning_effort_placement="qwen_chat_template",
+        planner_reasoning_effort=effort,
+        worker_reasoning_effort=effort,
+    )
+    validated = ModelConfiguration.model_validate(model)
+    assert validated.planner_reasoning_effort == effort
+    assert validated.worker_reasoning_effort == effort
+
+
+def test_reasoning_effort_placement_rejects_unsupported_pair(deployment_file: Path) -> None:
+    base = inspect_configuration(deployment_file).configuration.model.model_dump()
+    qwen = base | {
+        "reasoning_effort_placement": "qwen_chat_template",
+        "planner_reasoning_effort": "medium",
+    }
+    with pytest.raises(ValidationError, match="does not support medium"):
+        ModelConfiguration.model_validate(qwen)
+    top_level = base | {"worker_reasoning_effort": "off"}
+    with pytest.raises(ValidationError, match="does not support off"):
+        ModelConfiguration.model_validate(top_level)
 
 
 @pytest.mark.parametrize(

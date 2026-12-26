@@ -127,12 +127,10 @@ def test_openai_compatible_adapter_translates_and_records_usage(
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "SECRET")
     chat = FakeChat()
-    responses_chat = FakeChat()
 
     def create(**kwargs: Any) -> FakeChat:
-        target = responses_chat if kwargs["use_responses_api"] else chat
-        target.kwargs.update(kwargs)
-        return target
+        chat.kwargs.update(kwargs)
+        return chat
 
     monkeypatch.setattr(openai_compatible, "ChatOpenAI", create)
     inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
@@ -148,9 +146,7 @@ def test_openai_compatible_adapter_translates_and_records_usage(
     )
     assert response.usage["total_tokens"] == 18
     assert chat.kwargs["use_responses_api"] is False
-    assert responses_chat.kwargs["use_responses_api"] is True
-    assert chat.structured_calls == []
-    ((schema, structured_kwargs),) = responses_chat.structured_calls
+    ((schema, structured_kwargs),) = chat.structured_calls
     assert schema is PlannerDecisionOutput
     assert structured_kwargs == {
         "method": "function_calling",
@@ -159,7 +155,7 @@ def test_openai_compatible_adapter_translates_and_records_usage(
         "max_tokens": 100,
         "reasoning_effort": "medium",
     }
-    assert responses_chat.calls[0][1] == {"timeout": 5}
+    assert chat.calls[0][1] == {"timeout": 5}
     assert "SECRET" not in request.model_dump_json()
 
 
@@ -193,12 +189,7 @@ def test_structured_output_uses_stage_schema(
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "SECRET")
     chat = FakeChat(content=content)
-    responses_chat = FakeChat(content=content)
-
-    def create(**kwargs: Any) -> FakeChat:
-        return responses_chat if kwargs["use_responses_api"] else chat
-
-    monkeypatch.setattr(openai_compatible, "ChatOpenAI", create)
+    monkeypatch.setattr(openai_compatible, "ChatOpenAI", lambda **kwargs: chat)
     inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
     adapter = OpenAICompatibleModel(
         inspection.configuration.model,
@@ -216,16 +207,15 @@ def test_structured_output_uses_stage_schema(
     else:
         raise AssertionError("unexpected structured output type")
     assert json.loads(response.content) == expected
-    selected = responses_chat if effort is not None else chat
-    assert selected.structured_calls[0][0] is expected_schema
+    assert chat.structured_calls[0][0] is expected_schema
     if effort is None:
-        assert "reasoning_effort" not in selected.structured_calls[0][1]
-        assert selected.structured_calls[0][1]["strict"] is True
-        assert responses_chat.structured_calls == []
+        assert "reasoning_effort" not in chat.structured_calls[0][1]
+        assert "extra_body" not in chat.structured_calls[0][1]
+        assert chat.structured_calls[0][1]["strict"] is True
     else:
-        assert selected.structured_calls[0][1]["reasoning_effort"] == effort
-        assert selected.structured_calls[0][1]["strict"] is False
-        assert chat.structured_calls == []
+        assert chat.structured_calls[0][1]["reasoning_effort"] == effort
+        assert "extra_body" not in chat.structured_calls[0][1]
+        assert chat.structured_calls[0][1]["strict"] is False
 
 
 def test_planner_reasoning_effort_override_is_forwarded(
@@ -233,49 +223,79 @@ def test_planner_reasoning_effort_override_is_forwarded(
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "SECRET")
     chat = FakeChat()
-    responses_chat = FakeChat()
-
-    def create(**kwargs: Any) -> FakeChat:
-        return responses_chat if kwargs["use_responses_api"] else chat
-
-    monkeypatch.setattr(openai_compatible, "ChatOpenAI", create)
+    monkeypatch.setattr(openai_compatible, "ChatOpenAI", lambda **kwargs: chat)
     inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
     adapter = OpenAICompatibleModel(
         inspection.configuration.model,
         inspection.configuration.limits,
     )
     asyncio.run(adapter.invoke(model_request("PlannerDecision", reasoning_effort="high")))
-    assert responses_chat.structured_calls[0][1]["reasoning_effort"] == "high"
-    assert chat.structured_calls == []
+    assert chat.structured_calls[0][1]["reasoning_effort"] == "high"
+    assert "extra_body" not in chat.structured_calls[0][1]
 
 
-def test_worker_reasoning_effort_routes_worker_through_responses_api(
+def test_worker_reasoning_effort_uses_chat_completions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "SECRET")
-    chat = FakeChat()
-    responses_chat = FakeChat(
+    chat = FakeChat(
         content=(
             '{"task_id":"task-1","tool":{"kind":"http","method":"GET",'
             '"url":"http://example.invalid","headers":[],"body":null,"steps":[]}}'
         )
     )
-
-    def create(**kwargs: Any) -> FakeChat:
-        return responses_chat if kwargs["use_responses_api"] else chat
-
-    monkeypatch.setattr(openai_compatible, "ChatOpenAI", create)
+    monkeypatch.setattr(openai_compatible, "ChatOpenAI", lambda **kwargs: chat)
     inspection = inspect_configuration(Path("config/deployment.live.example.toml"))
     adapter = OpenAICompatibleModel(
         inspection.configuration.model,
         inspection.configuration.limits,
     )
     asyncio.run(adapter.invoke(model_request("WorkerPreparation", reasoning_effort="low")))
-    ((schema, structured_kwargs),) = responses_chat.structured_calls
+    ((schema, structured_kwargs),) = chat.structured_calls
     assert schema is WorkerPreparationOutput
     assert structured_kwargs["reasoning_effort"] == "low"
     assert structured_kwargs["strict"] is True
-    assert chat.structured_calls == []
+    assert "extra_body" not in structured_kwargs
+
+
+@pytest.mark.parametrize("effort", ["off", "low", "high", "xhigh"])
+def test_qwen_reasoning_effort_uses_chat_template_control(
+    monkeypatch: pytest.MonkeyPatch, effort: ReasoningEffort
+) -> None:
+    monkeypatch.setenv("CCAD_API_KEY", "SECRET")
+    chat = FakeChat()
+    monkeypatch.setattr(
+        openai_compatible,
+        "ChatOpenAI",
+        lambda **kwargs: chat.kwargs.update(kwargs) or chat,
+    )
+    inspection = inspect_configuration(Path("config/deployment.ccad.example.toml"))
+    adapter = OpenAICompatibleModel(
+        inspection.configuration.model,
+        inspection.configuration.limits,
+    )
+    asyncio.run(adapter.invoke(model_request("PlannerDecision", reasoning_effort=effort)))
+    ((_, structured_kwargs),) = chat.structured_calls
+    assert structured_kwargs["extra_body"] == {"chat_template_kwargs": {"reasoning_effort": effort}}
+    assert "reasoning_effort" not in structured_kwargs
+    assert chat.kwargs["use_responses_api"] is False
+
+
+def test_qwen_profile_omits_reasoning_control_when_effort_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CCAD_API_KEY", "SECRET")
+    chat = FakeChat()
+    monkeypatch.setattr(openai_compatible, "ChatOpenAI", lambda **kwargs: chat)
+    inspection = inspect_configuration(Path("config/deployment.ccad.example.toml"))
+    adapter = OpenAICompatibleModel(
+        inspection.configuration.model,
+        inspection.configuration.limits,
+    )
+    asyncio.run(adapter.invoke(model_request("PlannerDecision")))
+    ((_, structured_kwargs),) = chat.structured_calls
+    assert "extra_body" not in structured_kwargs
+    assert "reasoning_effort" not in structured_kwargs
 
 
 def test_structured_output_parse_failure_preserves_raw_tool_arguments(

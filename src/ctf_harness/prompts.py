@@ -42,7 +42,7 @@ from ctf_harness.contracts.tasks import (
 from ctf_harness.evidence_outline import EvidenceOutlineItem, evidence_outline
 from ctf_harness.ports import EvidenceStore
 
-PROMPT_REVISION = "live-v15"
+PROMPT_REVISION = "live-v16"
 PLANNER_PROMPT_REVISION = PROMPT_REVISION
 PLANNER_HISTORY_LIMIT = 6
 type WorkerStage = Literal["worker_prepare", "worker_interpret"]
@@ -139,7 +139,10 @@ repeat once its evidence is sufficient; proceed to analysis or exploitation inst
 
 The task must identify an enabled template and all arbitrary inputs needed to execute
 it. Populate nonempty exploitation inputs with exact payload strings. Cite supporting
-current-run evidence in `evidence_dependencies`.
+current-run evidence in `evidence_dependencies`. Both `evidence_dependencies` and
+`retry_evidence` MUST use evidence IDs from the trusted evidence index. NEVER use
+observation IDs such as `observation-4-1` in either field; observation IDs identify
+memory summaries and do not replace evidence IDs.
 
 Set `retry_of`, `retry_reason`, and `retry_evidence` only when repeating the exact same
 template, method, path, inputs, query, and form values. Changing any payload or input
@@ -185,7 +188,8 @@ or:
 
 1. Propose at most one task, or return `task_exhausted`.
 2. Use only enabled templates and supported vulnerability classes from trusted policy.
-3. Use only evidence IDs present in the trusted projection.
+3. In `evidence_dependencies` and `retry_evidence`, use only evidence IDs from the
+   trusted evidence index. Never use observation IDs in either field.
 4. Do not repeat a completed action unless proposing a compliant retry.
 5. Do not claim a flag; deterministic capture matching is authoritative.
 6. Return `task_exhausted` only when no enabled template can make productive legal
@@ -579,7 +583,7 @@ class PlannerUntrustedData(Record):
 
 class PlannerProjection(Record):
     schema_version: Literal["4"] = "4"
-    prompt_revision: Literal["live-v15"] = "live-v15"
+    prompt_revision: Literal["live-v16"] = "live-v16"
     budget: PromptBudget
     trusted_context: PlannerTrustedContext
     untrusted_data: PlannerUntrustedData
@@ -681,7 +685,7 @@ type WorkerUntrustedData = Annotated[
 
 class WorkerProjection(Record):
     schema_version: Literal["3"] = "3"
-    prompt_revision: Literal["live-v15"] = "live-v15"
+    prompt_revision: Literal["live-v16"] = "live-v16"
     budget: PromptBudget
     trusted_context: WorkerTrustedContext
     untrusted_data: WorkerUntrustedData

@@ -408,6 +408,15 @@ def test_prompts_require_valid_spans_and_explicit_template_inputs() -> None:
     for term in ("filter", "filtering", "sanitiz", "waf", "blacklist"):
         assert term not in planner_lower
     assert '"observation_spans":[]' in WORKER_INTERPRET_SYSTEM_PROMPT
+
+
+def test_planner_distinguishes_evidence_ids_from_observation_ids() -> None:
+    prompt = " ".join(PLANNER_SYSTEM_PROMPT.split())
+    assert (
+        "Both `evidence_dependencies` and `retry_evidence` MUST use evidence IDs from "
+        "the trusted evidence index. NEVER use observation IDs"
+    ) in prompt
+    assert "Never use observation IDs in either field." in prompt
     assert "0 <= start < end" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "MUST refer only to" in WORKER_INTERPRET_SYSTEM_PROMPT
     assert "evidence listed in `untrusted_data.tool_result.evidence_ids`" in (

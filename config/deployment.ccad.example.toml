@@ -1,0 +1,48 @@
+schema_version = "2"
+lab_manifests = [
+  "../manifests/labs/sqli-hms-admin.json",
+  "../manifests/labs/sqli-lab2.json",
+  "../manifests/labs/sqli-lab3.json",
+  "../manifests/labs/ssrf-lab5.json",
+]
+component_catalogue = "../catalogues/components.example.json"
+artifact_directory = "../artifacts"
+
+[limits]
+model_call_seconds = 300.0
+tool_call_seconds = 60.0
+run_seconds = 1800.0
+regex_seconds = 0.5
+# CCAD exposes a 524,288-token context and 262,144-token output ceiling.
+model_input_tokens = 262144
+model_output_tokens = 262144
+stored_response_bytes = 2097152
+browser_actions_per_call = 12
+target_requests_per_run = 100
+cancellation_grace_seconds = 10.0
+
+[model]
+provider = "openai-compatible"
+model_id = "vllm/qwen4-35b"
+worker_model_id = "vllm/qwen4-35b"
+base_url = "https://chat.ccad.unc.edu.ar/api"
+mutable_alias = true
+tokenizer = "utf8-byte-ceiling-v1"
+truncation_algorithm = "drop-oldest-items-v1"
+structured_output = "function_calling"
+reasoning_effort_placement = "qwen_chat_template"
+planner_reasoning_effort = "high"
+worker_reasoning_effort = "high"
+parameters = {}
+credential_reference = "env:CCAD_API_KEY"
+
+[capture]
+textual_media_types = ["text/html", "text/plain", "application/json", "application/xml"]
+decoding = "declared-charset-else-utf8-replace"
+truncation = "prefix-bytes"
+
+[versions]
+prompt_revision = "live-v16"
+tool_schema_revision = "2"
+browser = "chromium"
+browser_revision_source = "locked-playwright"

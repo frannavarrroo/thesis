@@ -38,7 +38,7 @@ Schema acceptance establishes record shape, not whether evidence proves a claim.
 
 | Module boundary | Responsibility |
 | --- | --- |
-| Model provider | Separate planner and worker `OpenAICompatibleModel` instances use stage-specific models, `ChatOpenAI.with_structured_output`, Pydantic schemas and stage-specific reasoning effort, no retries, explicit timeouts/output limits, and runtime-only credentials. |
+| Model provider | Separate planner and worker `OpenAICompatibleModel` instances always use Chat Completions with `ChatOpenAI.with_structured_output`, Pydantic schemas, stage-specific reasoning effort in the configured wire location, no retries, explicit timeouts/output limits, and runtime-only credentials. |
 | Lab lifecycle | `DockerLabManager` validates the manifest-selected Compose file, resets with `down -v`, starts with `--wait`, and cleans up in a `finally` path. |
 | Live graph | `LiveRunExecutor` binds the model to the planner/workers, one scoped tool, evidence store, and deterministic matcher. |
 | Validation | Reviewed SQLi and SSRF observables confirm class-specific findings from grounded response evidence. |
@@ -73,12 +73,13 @@ keys; local Pydantic parsing enforces the selected stage schema. If parsing fail
 adapter returns the raw model content so the controller can retain and reject it as
 `invalid_output`. Controller validation remains mandatory after provider parsing. The
 planner request carries `planner_reasoning_effort` from deployment configuration and
-worker requests carry `worker_reasoning_effort`. A worker effort of `none` omits the
-field and remains on Chat Completions, preserving the provider-default behavior. A
-nonzero worker effort routes through the Responses API, required by reasoning-capable
-models when
-function tools are combined with nonzero reasoning effort. Planner and worker requests
-therefore use their configured reasoning efforts independently.
+worker requests carry `worker_reasoning_effort`. An effort of `none` omits the control
+and preserves provider-default behavior. With `top_level` placement, nonzero effort
+uses the standard Chat Completions `reasoning_effort` field. With
+`qwen_chat_template` placement, it is sent through
+`extra_body.chat_template_kwargs.reasoning_effort`; Qwen's `off` value explicitly
+disables thinking. Planner and worker requests use their configured reasoning efforts
+independently.
 The planner uses `model_id`; both HTTP and Browser workers use `worker_model_id`, which
 falls back to `model_id` when unset. Model usage records the actual model selected for
 each invocation, and report versions record both configured IDs.

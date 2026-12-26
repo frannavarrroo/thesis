@@ -68,16 +68,26 @@ validity are checked when execution starts. The configured endpoint must support
 schema-guided function-calling output; the adapter sends a Pydantic tool schema for each
 planner or worker stage and still validates the parsed value locally.
 
+`config/deployment.ccad.example.toml` configures the same reviewed labs for
+`vllm/qwen4-35b` at `https://chat.ccad.unc.edu.ar/api`. Set `CCAD_API_KEY` in the
+environment and select the profile with `CTF_HARNESS_CONFIG`. The adapter always uses
+Chat Completions. This profile sends planner and worker effort through Qwen's
+`chat_template_kwargs.reasoning_effort` control. The endpoint must return the
+requested function calls.
+
 `planner_reasoning_effort` controls planner reasoning independently of workers. It
-accepts `none`, `low`, `medium`, `high`, or `xhigh` and defaults to `medium`.
-Nonzero planner effort uses the OpenAI Responses API; `none` uses Chat Completions
-and omits the effort parameter. Worker prepare and interpret requests are controlled
-separately by `worker_reasoning_effort`.
+accepts `none`, `low`, `medium`, `high`, or `xhigh` for `top_level` placement and
+`none`, `off`, `low`, `high`, or `xhigh` for `qwen_chat_template` placement. It
+defaults to `medium`. `none` omits the effort parameter. `top_level` sends nonzero
+effort in the standard Chat Completions field; `qwen_chat_template` sends nonzero
+effort through `extra_body.chat_template_kwargs`. Worker prepare and interpret
+requests are controlled separately by `worker_reasoning_effort`.
 
 `model_id` selects the planner model and `worker_model_id` selects the shared HTTP and
 Browser worker model. If `worker_model_id` is omitted, workers use `model_id`. The
-shipped live profiles use `gpt-5.4` for both roles with planner effort `high` and
-worker effort `low`.
+OpenAI example uses `gpt-5.4` for both roles with planner effort `high` and worker
+effort `low`; the CCAD example uses `vllm/qwen4-35b` with `high` effort for both
+roles.
 
 Worker preparation and interpretation use fully required, flat wire schemas with
 `strict=true` function calling. HTTP headers are emitted as name/value pairs and are
@@ -139,6 +149,16 @@ For a live SQLi run:
 ```sh
 export OPENAI_API_KEY='...'
 CTF_HARNESS_CONFIG=config/deployment.live.example.toml .venv/bin/ctf-harness run \
+  --target-url http://172.30.2.10/level1.php \
+  --max-iterations 30 \
+  --flag-regex 'FAMAF\{[^}]+\}'
+```
+
+To use the CCAD profile instead:
+
+```sh
+export CCAD_API_KEY='...'
+CTF_HARNESS_CONFIG=config/deployment.ccad.example.toml .venv/bin/ctf-harness run \
   --target-url http://172.30.2.10/level1.php \
   --max-iterations 30 \
   --flag-regex 'FAMAF\{[^}]+\}'

@@ -51,14 +51,7 @@ class OpenAICompatibleModel:
             max_retries=0,
             use_responses_api=False,
         )
-        self.responses_chat = ChatOpenAI(
-            model=configuration.model_id,
-            api_key=cast(Any, api_key),
-            base_url=configuration.base_url,
-            timeout=limits.model_call_seconds,
-            max_retries=0,
-            use_responses_api=True,
-        )
+        self.reasoning_effort_placement = configuration.reasoning_effort_placement
 
     @staticmethod
     def _messages(request: ModelRequest) -> Sequence[Any]:
@@ -126,9 +119,15 @@ class OpenAICompatibleModel:
             "max_tokens": request.max_output_tokens,
         }
         if request.reasoning_effort is not None:
-            structured_kwargs["reasoning_effort"] = request.reasoning_effort
-        chat = self.responses_chat if request.reasoning_effort is not None else self.chat
-        structured = chat.with_structured_output(schema, **structured_kwargs)
+            if self.reasoning_effort_placement == "top_level":
+                structured_kwargs["reasoning_effort"] = request.reasoning_effort
+            else:
+                structured_kwargs["extra_body"] = {
+                    "chat_template_kwargs": {
+                        "reasoning_effort": request.reasoning_effort,
+                    }
+                }
+        structured = self.chat.with_structured_output(schema, **structured_kwargs)
         try:
             result = cast(
                 Any,

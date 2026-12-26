@@ -6,7 +6,7 @@ from pydantic import JsonValue
 
 from ctf_harness.contracts.base import Counter, Identifier, Record
 
-type ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh"]
+type ReasoningEffort = Literal["none", "off", "low", "medium", "high", "xhigh"]
 
 
 class ModelUsage(Record):

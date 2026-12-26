@@ -43,6 +43,7 @@ class ModelConfiguration(Record):
     structured_output: Literal["function_calling"] = "function_calling"
     planner_reasoning_effort: ReasoningEffort = "medium"
     worker_reasoning_effort: ReasoningEffort = "none"
+    reasoning_effort_placement: Literal["top_level", "qwen_chat_template"] = "top_level"
     parameters: dict[str, JsonValue]
     credential_reference: Identifier | None = None
 
@@ -67,6 +68,15 @@ class ModelConfiguration(Record):
                     inspect(child)
 
         inspect(self.parameters)
+        return self
+
+    @model_validator(mode="after")
+    def supported_reasoning_efforts(self) -> Self:
+        efforts = {self.planner_reasoning_effort, self.worker_reasoning_effort}
+        if self.reasoning_effort_placement == "top_level" and "off" in efforts:
+            raise ValueError("top-level reasoning effort does not support off")
+        if self.reasoning_effort_placement == "qwen_chat_template" and "medium" in efforts:
+            raise ValueError("Qwen chat-template reasoning effort does not support medium")
         return self
 
 
